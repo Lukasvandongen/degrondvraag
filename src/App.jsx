@@ -1,6 +1,9 @@
 import { Analytics } from "@vercel/analytics/react";
 import {
+  createContext,
   lazy,
+  useContext,
+  useLayoutEffect,
   Suspense,
   useCallback,
   useEffect,
@@ -16,49 +19,76 @@ import {
   Routes,
   useLocation,
   useNavigate,
+  useNavigationType,
   useParams,
   useSearchParams,
 } from "react-router-dom";
 import {
   ArrowLeft,
   ArrowRight,
-  CalendarDays,
-  CheckCircle2,
+  ArrowUpRight,
+  Bookmark,
+  Check,
+  Link2,
+  List,
+  Type,
   ChevronDown,
-  ChevronRight,
-  FileText,
-  Filter,
   Menu,
   BookOpen,
-  Lock,
   LogOut,
   MessageSquare,
-  Pencil,
-  Plus,
   RefreshCcw,
-  Save,
   Search,
   Send,
-  ShieldCheck,
   ThumbsDown,
   ThumbsUp,
-  Trash2,
   X,
 } from "lucide-react";
-import DOMPurify from "dompurify";
 import QuestionField from "./QuestionField";
-const TipTapEditor = lazy(() => import("./TipTapEditor"));
+import {
+  changeFilters,
+  fold,
+  getPreference,
+  highlightedParts,
+  matchesEssay,
+  readingPercent,
+  savedEssays,
+  savePreference,
+  searchExcerpt,
+  searchTerms,
+} from "./library";
+import {
+  app,
+  db,
+  LANGUAGES,
+  CATEGORIES,
+  categoryLabels,
+  usePageMeta,
+  getTextStats,
+  sanitizeHTML,
+  textFromHTML,
+  toPlainMeta,
+  slugify,
+  countWords,
+  normalizeTranslations,
+  hasEnglishTranslation,
+  formatDate,
+  formatStoredDate,
+  cx,
+  useEssays,
+} from "./publication";
+import { copy } from "./copy";
+import { confirmAdminSignOut } from "./adminDrafts";
+const AdminPage = lazy(() => import("./AdminPage"));
 
 const ChatPanel = lazy(() => import("./ChatPanel"));
 
-import { initializeApp } from "firebase/app";
 import {
   addDoc,
   collection,
   deleteDoc,
   doc,
   getDoc,
-  getFirestore,
   onSnapshot,
   orderBy,
   query,
@@ -70,743 +100,40 @@ import {
   getAuth,
   onAuthStateChanged,
   signInAnonymously,
-  signInWithEmailAndPassword,
   signOut,
 } from "firebase/auth";
-import {
-  getDownloadURL,
-  getStorage,
-  ref as storageRef,
-  uploadBytes,
-} from "firebase/storage";
-
-const firebaseConfig = {
-  apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
-  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
-  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID,
-  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET,
-  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID,
-  appId: import.meta.env.VITE_FIREBASE_APP_ID,
-};
-
-const app = initializeApp(firebaseConfig);
-const db = getFirestore(app);
-const storage = getStorage(app);
-
-const LANGUAGES = {
-  nl: "Nederlands",
-  en: "English",
-};
-
-const CATEGORIES = [
-  "geloof",
-  "filosofie",
-  "ethiek",
-  "AI",
-  "maatschappij",
-  "wetenschap",
-];
-
-const categoryLabels = {
-  nl: {
-    geloof: "geloof",
-    filosofie: "filosofie",
-    ethiek: "ethiek",
-    AI: "AI",
-    maatschappij: "maatschappij",
-    wetenschap: "wetenschap",
-  },
-  en: {
-    geloof: "faith",
-    filosofie: "philosophy",
-    ethiek: "ethics",
-    AI: "AI",
-    maatschappij: "society",
-    wetenschap: "science",
-  },
-};
-
-const copy = {
-  nl: {
-    nav: {
-      start: "Start",
-      essays: "Essays",
-      about: "Over",
-      feedback: "Feedback",
-      clarus: "Clarus",
-      roadmap: "Roadmap",
-      admin: "Admin",
-    },
-    language: {
-      label: "Taal wijzigen",
-      nl: "NL",
-      en: "EN",
-    },
-    status: {
-      draft: "Concept",
-      published: "Live",
-    },
-    actions: {
-      readEssays: "Lees essays",
-      aboutProject: "Over het project",
-      allEssays: "Alles bekijken",
-      readEssay: "Lees essay",
-      back: "Terug",
-      backToEssays: "Terug naar essays",
-      save: "Opslaan",
-      saving: "Opslaan...",
-      edit: "Bewerk",
-      publish: "Publiceer",
-      draft: "Concept",
-      remove: "Verwijder",
-      deleteComment: "Reactie verwijderen",
-      deleteFeedback: "Feedback verwijderen",
-      cancel: "Sluiten",
-      reply: "Reageer",
-      send: "Verzenden",
-      sending: "Verzenden...",
-      askClarus: "Vraag Clarus",
-      refresh: "Vernieuw",
-      signOut: "Uitloggen",
-      newEssay: "Nieuw essay",
-      toStart: "Naar start",
-    },
-    home: {
-      badge: "Essays over geloof, moraal en bestaan",
-      title: "degrondvraag",
-      intro:
-        "Essays over wat we geloven, hoe we handelen en waarom we bestaan. Ruimte om verder te denken.",
-      deskEyebrow: "REDACTIONELE NOTITIE",
-      deskTitle: "Wat hier verschijnt",
-      deskIntro:
-        "Geen feed, geen haastige vorm, geen decor. De site verzamelt langere stukken die een vraag vasthouden totdat de vooronderstellingen zichtbaar worden.",
-      deskItems: [
-        ["Vorm", "Essay, notitie, reflectie"],
-        ["Toon", "Onderzoekend en academisch"],
-        ["Ritme", "Onregelmatig, alleen wanneer het stuk af is"],
-      ],
-      latestEyebrow: "Nieuw op de site",
-      latestTitle: "Laatste essays",
-      noPublishedTitle: "Nog geen gepubliceerde essays",
-      noPublishedBody:
-        "Publiceer je eerste essay via het adminpaneel. De startpagina vult daarna automatisch met de nieuwste stukken.",
-    },
-    essays: {
-      eyebrow: "Archief",
-      title: "Essays",
-      intro: "Filter op onderwerp of zoek direct in titels en samenvattingen.",
-      search: "Zoek essays",
-      all: "Alles",
-      readingTime: (minutes) => `${minutes} min lezen`,
-      progress: (percent) => `${percent}% gelezen`,
-      outline: "Opbouw",
-      showingCount: "In beeld",
-      clarusShortcutTitle: "Twijfel waar te beginnen?",
-      clarusShortcutBody:
-        "Laat Clarus je vraag lezen als route door het archief.",
-      clarusShortcutAction: "Vraag Clarus om een ingang",
-      clarusShortcutPrompt:
-        "Ik weet nog niet waar ik moet beginnen. Kun je mij helpen een passend essay te kiezen?",
-      emptyTitle: "Geen essays gevonden",
-      emptyBody:
-        "Pas je filters aan of publiceer een nieuw essay in het adminpaneel.",
-      untitled: "Een essay zonder titel.",
-      noExcerpt: "Een essay zonder samenvatting.",
-      unavailableTitle: "Essay niet beschikbaar",
-      unavailableBody: "Het essay bestaat niet of staat nog in concept.",
-      fetchError: "Dit essay kon niet worden geladen.",
-      notTranslatedTitle: "Engelse versie nog niet beschikbaar",
-      notTranslatedBody:
-        "Er is nog geen Engelse vertaling van dit essay. Wissel naar Nederlands om het te lezen.",
-    },
-    clarus: {
-      eyebrow: "Clarus",
-      title: "Chat met Clarus",
-      intro:
-        "Vraag Clarus welk essay past bij een begrip, bezwaar of grondvraag. Clarus gebruikt alleen het publieke essayarchief en blijft binnen de thematische grenzen van de site.",
-      openChat: "Live archiefchat",
-      corpusReady: (amount) => `${amount} essay(s) beschikbaar`,
-      noHistory:
-        "Geen accountkoppeling of persoonlijke chatgeschiedenis. Gesprekken kunnen wel technisch worden gelogd om Clarus te verbeteren.",
-      promptTitle: "Probeer een scherpe ingang",
-      examples: [
-        "Ik wil vrijheid beter begrijpen. Waar begin ik?",
-        "Welk essay past bij twijfel over geloof?",
-        "Ik zoek een tekst over verantwoordelijkheid en techniek.",
-      ],
-      emptyTitle: "Clarus heeft nog geen essayarchief",
-      emptyBody:
-        "Publiceer eerst essays, daarna kan Clarus lezers door het archief leiden.",
-      scopeTitle: "Een gids door het archief",
-      scopeItems: [
-        "Clarus leest je vraag als een ingang tot het essayarchief.",
-        "Hij zoekt naar verwante begrippen, bezwaren en thematische lijnen.",
-        "Zijn antwoorden blijven smal: welke tekst past, waarom die past en waar je kunt beginnen.",
-      ],
-      archiveTitle: "Beschikbaar archief",
-    },
-    firebase: {
-      slow: "Het archief laat even op zich wachten. Probeer de pagina opnieuw te laden.",
-      error:
-        "Het archief is tijdelijk niet bereikbaar. Probeer het later opnieuw.",
-      syncTitle: "Sync niet beschikbaar",
-      loadTitle: "Essays konden niet laden",
-      loading: "Essays laden...",
-    },
-    likes: {
-      like: "Plaats like",
-      dislike: "Plaats dislike",
-      loadError: "Stemmen laden niet.",
-      saveError: "Stem kon niet worden opgeslagen.",
-    },
-    comments: {
-      title: "Reacties",
-      count: (amount) => `${amount} reactie(s)`,
-      name: "Naam",
-      email: "E-mail optioneel",
-      body: "Jouw reactie",
-      wait: "Wacht even voordat je opnieuw reageert.",
-      loadError: "Reacties konden niet worden geladen.",
-      saveError: "Reactie kon niet worden opgeslagen.",
-    },
-    feedback: {
-      eyebrow: "Feedback",
-      title: "Anonieme feedback",
-      intro:
-        "Stuur een opmerking, foutmelding of suggestie zonder naam of e-mailadres. Je bericht wordt alleen in het adminpaneel gelezen.",
-      label: "Feedback",
-      placeholder: "Schrijf wat beter, onduidelijk of kapot is.",
-      submit: "Verstuur feedback",
-      sending: "Versturen...",
-      thanksTitle: "Dank je",
-      thanksBody: "Je feedback is opgeslagen.",
-      required: "Schrijf eerst je feedback.",
-      wait: "Wacht even voordat je opnieuw feedback verstuurt.",
-      saveError: "Feedback kon niet worden opgeslagen.",
-      inboxTitle: "Feedback inbox",
-      emptyInbox: "Nog geen feedback ontvangen.",
-      loadError: "Feedback kon niet worden geladen.",
-    },
-    admin: {
-      eyebrow: "Admin",
-      title: "Redactietafel",
-      total: "Totaal",
-      live: "Live",
-      draft: "Concept",
-      englishReady: "Engels klaar",
-      translationMissing: "Vertaling mist",
-      commentsTitle: "Reactiebeheer",
-      commentsEmpty: "Er zijn nog geen reacties.",
-      commentsLoadError: "Reacties konden niet worden geladen.",
-      commentsDeleteError: "Reactie verwijderen is mislukt.",
-      feedbackDeleteError: "Feedback verwijderen is mislukt.",
-      clarusLogsTitle: "Clarus logs",
-      clarusLogsSubtitle:
-        "Zoek, filter en vouw gesprekken open zonder door een ruwe lijst te hoeven scrollen.",
-      clarusLogsEmpty: "Nog geen Clarus gesprekken.",
-      clarusLogsLoadError: "Clarus logs konden niet worden geladen.",
-      clarusLogsBackendMissing: "VITE_BACKEND_URL ontbreekt.",
-      clarusLogsAuthError: "Admin token kon niet worden opgehaald.",
-      clarusQuestion: "Vraag",
-      clarusAnswer: "Antwoord",
-      clarusError: "Fout",
-      clarusSearch: "Zoek in vraag, antwoord, essay of model",
-      clarusStatusAll: "Alle statussen",
-      clarusContextAll: "Alle contexten",
-      clarusCompleted: "Afgerond",
-      clarusErrored: "Fouten",
-      clarusRefused: "Geweigerd",
-      clarusStarted: "Gestart",
-      clarusRecentTitle: "Laatste activiteit",
-      clarusNoMatches: "Geen logs passen bij deze filters.",
-      search: "Zoek titel, slug, categorie",
-      all: "Alles",
-      loginTitle: "Admin login",
-      loginBody: "Gebruik je Firebase admin-account.",
-      email: "E-mail",
-      password: "Wachtwoord",
-      login: "Inloggen",
-      loginBusy: "Inloggen...",
-      loginError: "Onjuiste inloggegevens.",
-      existingEssay: "Bestaand manuscript",
-      newEssay: "Nieuw manuscript",
-      workingTitle: "Werk aan een manuscript",
-      dutchVersion: "Nederlands",
-      englishVersion: "English",
-      titleLabel: "Titel",
-      slugLabel: "Slug",
-      dateLabel: "Datum",
-      statusLabel: "Status",
-      excerptLabel: "Samenvatting",
-      bodyLabel: "Body",
-      categoriesLabel: "Categorieen",
-      preview: "Preview",
-      textStats: "Tekststatistiek",
-      wordCount: (amount) => `${amount} woorden`,
-      readingTime: (minutes) => `${minutes} min lezen`,
-      imageUploadError:
-        "Afbeelding uploaden is mislukt. Controleer Firebase Storage.",
-      englishHelp:
-        "Vul de Engelse versie met dezelfde academische toon. Gebruik geen em-dashes.",
-      dutchHelp:
-        "De Nederlandse versie blijft de standaardversie van het essay.",
-      titlePlaceholder: "Titel van het essay",
-      slugPlaceholder: "automatisch-op-basis-van-titel",
-      excerptPlaceholder: "Korte intro voor de overzichtspagina",
-      noText: "Nog geen tekst.",
-      required: "Titel en slug zijn verplicht.",
-      saved: "Opgeslagen.",
-      saveError: "Opslaan is mislukt. Controleer Firebase en probeer opnieuw.",
-      published: "Essay gepubliceerd.",
-      drafted: "Essay teruggezet naar concept.",
-      statusError: "Status wijzigen is mislukt.",
-      removed: "Essay verwijderd.",
-      removeError: "Verwijderen is mislukt.",
-      removeConfirm: (title) => `Verwijder "${title}" definitief?`,
-      noEssays: "Geen essays gevonden.",
-      untitled: "Zonder titel",
-    },
-    pages: {
-      aboutEyebrow: "Over",
-      aboutTitle: "Over deze site",
-      about: [
-        "Ik schrijf anoniem om het denken niet vast te zetten aan een enkele identiteit. De essays zijn experimenten: soms scherp, soms zoekend, altijd bedoeld als uitnodiging tot verder denken.",
-        "Clarus helpt je verder te denken. Hij leest mee met de essays, verheldert begrippen en zoekt naar teksten die aansluiten bij jouw vraag.",
-        "Gebruik de feedbackpagina voor opmerkingen, suggesties of foutmeldingen. Er is geen werkend feedbackadres per e-mail.",
-      ],
-      roadmapEyebrow: "Roadmap",
-      roadmapTitle: "Waar de site staat",
-      now: "Gerealiseerd",
-      later: "Nabije toekomst",
-      nowItems: [
-        "V1 basis: essayarchief, individuele essaypagina's, categorieen, publicatiestatus en Firebase opslag",
-        "V1 interactie: reacties, likes, dislikes en een beheeromgeving voor schrijven en publiceren",
-        "Een monochrome interface met een interactief vraagteken, een doorzoekbaar tekstarchief en rustige leeskolommen",
-        "V2 beheer: sneller manuscriptbeheer, Engelse velden, feedback inbox, reactiebeheer en Clarus logs",
-        "Taalwisseling: Nederlands als standaardtaal en Engels als publieke optie voor sitecopy en essays",
-        "Clarus opnieuw aangesloten zonder Qdrant, met streaming antwoorden, Markdown opmaak en transparante gesprekslogging",
-        "Privacycorrectie: geen mailbelofte meer, anonieme feedback via Firebase en duidelijke Clarus uitleg in de chat",
-      ],
-      laterItems: [
-        "Clarus scherper evalueren op academische toon, bronbescheidenheid, korte antwoorden en meertalige consistentie",
-        "Een redactiedashboard met zoekbare feedback, Clarus sessies, publicatiegeschiedenis en duidelijke kwaliteitsnotities",
-        "Essaycollecties bouwen rond terugkerende grondvragen, zodat lezers thematische routes kunnen volgen",
-        "Een zorgvuldige revisielaag toevoegen waarin oudere essays zichtbaar kunnen worden bijgewerkt zonder hun geschiedenis te wissen",
-        "Betere SEO en deelkaarten per essay, zodat lange stukken buiten de site serieuzer worden gepresenteerd",
-        "Een lichte vorm van inhoudelijke aanbeveling bouwen die essays verbindt op thema en argument, zonder snelle feedlogica",
-        "Publicatieflow verder automatiseren met preview, conceptcontrole en vertaalstatus per essay",
-      ],
-      privacyEyebrow: "Privacy",
-      privacyTitle: "Privacy & transparantie",
-      privacy: [
-        "Reacties en stemmen kunnen via Firebase worden opgeslagen. E-mailadressen bij reacties worden gehasht en niet publiek getoond.",
-        "Clarus gesprekken worden op de backend gelogd om fouten, stijl en bruikbaarheid te beoordelen. Deel geen persoonlijke of gevoelige informatie in de chat.",
-        "Vragen of zorgen kunnen via de feedbackpagina worden gestuurd.",
-      ],
-      notFoundTitle: "Pagina niet gevonden",
-      notFoundBody: "Deze route bestaat niet of is verplaatst.",
-    },
-  },
-  en: {
-    nav: {
-      start: "Start",
-      essays: "Essays",
-      about: "About",
-      feedback: "Feedback",
-      clarus: "Clarus",
-      roadmap: "Roadmap",
-      admin: "Admin",
-    },
-    language: {
-      label: "Change language",
-      nl: "NL",
-      en: "EN",
-    },
-    status: {
-      draft: "Draft",
-      published: "Live",
-    },
-    actions: {
-      readEssays: "Read essays",
-      aboutProject: "About the project",
-      allEssays: "View all",
-      readEssay: "Read essay",
-      back: "Back",
-      backToEssays: "Back to essays",
-      save: "Save",
-      saving: "Saving...",
-      edit: "Edit",
-      publish: "Publish",
-      draft: "Draft",
-      remove: "Delete",
-      deleteComment: "Delete response",
-      deleteFeedback: "Delete feedback",
-      cancel: "Close",
-      reply: "Respond",
-      send: "Send",
-      sending: "Sending...",
-      askClarus: "Ask Clarus",
-      refresh: "Refresh",
-      signOut: "Sign out",
-      newEssay: "New essay",
-      toStart: "Go to start",
-    },
-    home: {
-      badge: "Essays on faith, morality and existence",
-      title: "degrondvraag",
-      intro:
-        "Essays on what we believe, how we act and why we exist. Room to think further.",
-      deskEyebrow: "EDITORIAL NOTE",
-      deskTitle: "What appears here",
-      deskIntro:
-        "No feed, no hurried format, no spectacle. The site gathers longer pieces that hold a question until its assumptions become visible.",
-      deskItems: [
-        ["Form", "Essay, note, reflection"],
-        ["Register", "Inquiring and academic"],
-        ["Rhythm", "Irregular, only when the piece is ready"],
-      ],
-      latestEyebrow: "New on the site",
-      latestTitle: "Latest essays",
-      noPublishedTitle: "No published essays yet",
-      noPublishedBody:
-        "Publish your first essay from the admin panel. The homepage will then fill itself with the newest pieces.",
-    },
-    essays: {
-      eyebrow: "Archive",
-      title: "Essays",
-      intro:
-        "Filter by subject or search directly through titles and summaries.",
-      search: "Search essays",
-      all: "All",
-      readingTime: (minutes) => `${minutes} min read`,
-      progress: (percent) => `${percent}% read`,
-      outline: "Structure",
-      showingCount: "Showing",
-      clarusShortcutTitle: "Unsure where to begin?",
-      clarusShortcutBody:
-        "Let Clarus read your question as a route through the archive.",
-      clarusShortcutAction: "Ask Clarus for an entry point",
-      clarusShortcutPrompt:
-        "I am not sure where to begin. Can you help me choose a fitting essay?",
-      emptyTitle: "No essays found",
-      emptyBody:
-        "Adjust your filters or publish a new essay in the admin panel.",
-      untitled: "An untitled essay.",
-      noExcerpt: "An essay without a summary.",
-      unavailableTitle: "Essay unavailable",
-      unavailableBody: "The essay does not exist or is still a draft.",
-      fetchError: "This essay could not be loaded.",
-      notTranslatedTitle: "English version not available yet",
-      notTranslatedBody:
-        "There is no English translation of this essay yet. Switch to Dutch to read it.",
-    },
-    clarus: {
-      eyebrow: "Clarus",
-      title: "Chat With Clarus",
-      intro:
-        "Ask Clarus which essay fits a concept, objection or ground question. Clarus uses only the public essay archive and stays within the site's intellectual scope.",
-      openChat: "Live archive chat",
-      corpusReady: (amount) => `${amount} essay(s) available`,
-      noHistory:
-        "No account connection or personal chat history yet. Conversations may still be technically logged to improve Clarus.",
-      promptTitle: "Try a precise entry point",
-      examples: [
-        "I want to understand freedom better. Where should I begin?",
-        "Which essay fits doubt about faith?",
-        "I am looking for a text on responsibility and technology.",
-      ],
-      emptyTitle: "Clarus has no essay archive yet",
-      emptyBody:
-        "Publish essays first, then Clarus can guide readers through the archive.",
-      scopeTitle: "A Guide Through The Archive",
-      scopeItems: [
-        "Clarus reads your question as an entry point into the essay archive.",
-        "It looks for related concepts, objections and thematic lines.",
-        "Its answers stay narrow: which text fits, why it fits and where to begin.",
-      ],
-      archiveTitle: "Available archive",
-    },
-    firebase: {
-      slow: "The archive is taking a little longer to load. Please try reloading the page.",
-      error:
-        "The archive is temporarily unavailable. Please try again shortly.",
-      syncTitle: "Sync unavailable",
-      loadTitle: "Essays could not load",
-      loading: "Loading essays...",
-    },
-    likes: {
-      like: "Place like",
-      dislike: "Place dislike",
-      loadError: "Votes are not loading.",
-      saveError: "Vote could not be saved.",
-    },
-    comments: {
-      title: "Responses",
-      count: (amount) => `${amount} response(s)`,
-      name: "Name",
-      email: "E-mail optional",
-      body: "Your response",
-      wait: "Wait a moment before responding again.",
-      loadError: "Responses could not be loaded.",
-      saveError: "Response could not be saved.",
-    },
-    feedback: {
-      eyebrow: "Feedback",
-      title: "Anonymous feedback",
-      intro:
-        "Send a note, bug report or suggestion without a name or e-mail address. Your message is only read in the admin panel.",
-      label: "Feedback",
-      placeholder: "Write what should be clearer, better or fixed.",
-      submit: "Send feedback",
-      sending: "Sending...",
-      thanksTitle: "Thank you",
-      thanksBody: "Your feedback has been saved.",
-      required: "Write your feedback first.",
-      wait: "Wait a moment before sending feedback again.",
-      saveError: "Feedback could not be saved.",
-      inboxTitle: "Feedback inbox",
-      emptyInbox: "No feedback received yet.",
-      loadError: "Feedback could not be loaded.",
-    },
-    admin: {
-      eyebrow: "Admin",
-      title: "Editorial desk",
-      total: "Total",
-      live: "Live",
-      draft: "Draft",
-      englishReady: "English ready",
-      translationMissing: "Translation missing",
-      commentsTitle: "Response management",
-      commentsEmpty: "There are no responses yet.",
-      commentsLoadError: "Responses could not be loaded.",
-      commentsDeleteError: "Deleting the response failed.",
-      feedbackDeleteError: "Deleting feedback failed.",
-      clarusLogsTitle: "Clarus logs",
-      clarusLogsSubtitle:
-        "Search, filter and expand conversations without scrolling through a raw feed.",
-      clarusLogsEmpty: "No Clarus conversations yet.",
-      clarusLogsLoadError: "Clarus logs could not be loaded.",
-      clarusLogsBackendMissing: "VITE_BACKEND_URL is missing.",
-      clarusLogsAuthError: "Admin token could not be retrieved.",
-      clarusQuestion: "Question",
-      clarusAnswer: "Answer",
-      clarusError: "Error",
-      clarusSearch: "Search question, answer, essay or model",
-      clarusStatusAll: "All statuses",
-      clarusContextAll: "All contexts",
-      clarusCompleted: "Completed",
-      clarusErrored: "Errors",
-      clarusRefused: "Refused",
-      clarusStarted: "Started",
-      clarusRecentTitle: "Latest activity",
-      clarusNoMatches: "No logs match these filters.",
-      search: "Search title, slug, category",
-      all: "All",
-      loginTitle: "Admin login",
-      loginBody: "Use your Firebase admin account.",
-      email: "E-mail",
-      password: "Password",
-      login: "Sign in",
-      loginBusy: "Signing in...",
-      loginError: "Incorrect credentials.",
-      existingEssay: "Existing manuscript",
-      newEssay: "New manuscript",
-      workingTitle: "Work on a manuscript",
-      dutchVersion: "Nederlands",
-      englishVersion: "English",
-      titleLabel: "Title",
-      slugLabel: "Slug",
-      dateLabel: "Date",
-      statusLabel: "Status",
-      excerptLabel: "Summary",
-      bodyLabel: "Body",
-      categoriesLabel: "Categories",
-      preview: "Preview",
-      textStats: "Text stats",
-      wordCount: (amount) => `${amount} words`,
-      readingTime: (minutes) => `${minutes} min read`,
-      imageUploadError: "Image upload failed. Check Firebase Storage.",
-      englishHelp:
-        "Write the English version in the same academic register. Use no em-dashes.",
-      dutchHelp: "The Dutch version remains the default version of the essay.",
-      titlePlaceholder: "Essay title",
-      slugPlaceholder: "automatic-from-title",
-      excerptPlaceholder: "Short introduction for overview pages",
-      noText: "No text yet.",
-      required: "Title and slug are required.",
-      saved: "Saved.",
-      saveError: "Saving failed. Check Firebase and try again.",
-      published: "Essay published.",
-      drafted: "Essay returned to draft.",
-      statusError: "Status change failed.",
-      removed: "Essay deleted.",
-      removeError: "Delete failed.",
-      removeConfirm: (title) => `Delete "${title}" permanently?`,
-      noEssays: "No essays found.",
-      untitled: "Untitled",
-    },
-    pages: {
-      aboutEyebrow: "About",
-      aboutTitle: "About this site",
-      about: [
-        "I write anonymously so that thought is not fixed to a single identity. The essays are experiments: sometimes sharp, sometimes searching, always meant as an invitation to think further.",
-        "Clarus helps you think further. It reads alongside the essays, clarifies concepts and finds texts that connect with your question.",
-        "Use the feedback page for notes, suggestions or bug reports. There is no working feedback e-mail address.",
-      ],
-      roadmapEyebrow: "Roadmap",
-      roadmapTitle: "Where the site stands",
-      now: "Shipped",
-      later: "Near future",
-      nowItems: [
-        "V1 foundation: essay archive, individual essay pages, categories, publication status and Firebase storage",
-        "V1 interaction: responses, likes, dislikes and an admin environment for writing and publishing",
-        "A monochrome interface with an interactive question mark, a searchable text archive and comfortable reading columns",
-        "V2 administration: faster manuscript management, English fields, feedback inbox, response moderation and Clarus logs",
-        "Language switching: Dutch as the default language and English as a public option for site copy and essays",
-        "Clarus reconnected without Qdrant, with streaming answers, Markdown formatting and transparent conversation logging",
-        "Privacy correction: no mail promise, anonymous feedback through Firebase and clear Clarus disclosure inside the chat",
-      ],
-      laterItems: [
-        "Evaluate Clarus more sharply for academic tone, source restraint, short answers and multilingual consistency",
-        "Build an editorial dashboard with searchable feedback, Clarus sessions, publication history and clear quality notes",
-        "Create essay collections around recurring ground questions, so readers can follow thematic routes",
-        "Add a careful revision layer where older essays can be updated without erasing their history",
-        "Improve SEO and essay share cards, so long pieces are presented more seriously outside the site",
-        "Build a restrained recommendation layer that connects essays by theme and argument, without quick feed logic",
-        "Further automate publication with preview, draft checks and translation status per essay",
-      ],
-      privacyEyebrow: "Privacy",
-      privacyTitle: "Privacy & transparency",
-      privacy: [
-        "Responses and votes can be stored through Firebase. E-mail addresses attached to responses are hashed and are not shown publicly.",
-        "Clarus conversations are logged on the backend to review errors, style and usefulness. Do not share personal or sensitive information in the chat.",
-        "Questions or concerns can be sent through the feedback page.",
-      ],
-      notFoundTitle: "Page not found",
-      notFoundBody: "This route does not exist or has moved.",
-    },
-  },
-};
-
-const SITE_NAME = "degrondvraag";
-const SITE_URL = "https://degrondvraag.com";
-const DEFAULT_META = {
-  nl: {
-    title: SITE_NAME,
-    description:
-      "Een sober essayarchief voor vragen over geloof, moraal en bestaan die traag en precies onderzocht moeten worden.",
-  },
-  en: {
-    title: SITE_NAME,
-    description:
-      "A restrained essay archive for questions about faith, morality and existence that need slow and precise examination.",
-  },
-};
-
-const createEmptyEssay = () => ({
-  title: "",
-  id: "",
-  excerpt: "",
-  body: "",
-  date: new Date().toISOString().slice(0, 10),
-  status: "draft",
-  categories: [],
-  translations: {
-    en: {
-      title: "",
-      excerpt: "",
-      body: "",
-    },
-  },
-});
-
-const sanitizeHTML = (html = "") => DOMPurify.sanitize(html);
-
-const textFromHTML = (html = "") => {
-  const container = document.createElement("div");
-  container.innerHTML = sanitizeHTML(html);
-  return container.textContent || "";
-};
-
-const toPlainMeta = (value = "", maxLength = 160) => {
-  const normalized = String(value).replace(/\s+/g, " ").trim();
-  if (normalized.length <= maxLength) return normalized;
-  const clipped = normalized.slice(0, maxLength - 3).replace(/\s+\S*$/, "");
-  return `${clipped || normalized.slice(0, maxLength - 3)}...`;
-};
-
-const formatMetaTitle = (title) => {
-  const cleanTitle = toPlainMeta(title, 70);
-  if (!cleanTitle || cleanTitle.toLowerCase() === SITE_NAME) return SITE_NAME;
-  return `${cleanTitle} | ${SITE_NAME}`;
-};
-
-function upsertMeta(attribute, key, content) {
-  let tag = document.head.querySelector(`meta[${attribute}="${key}"]`);
-  if (!tag) {
-    tag = document.createElement("meta");
-    tag.setAttribute(attribute, key);
-    document.head.appendChild(tag);
-  }
-  tag.setAttribute("content", content);
-}
-
-function upsertCanonical(href) {
-  let link = document.head.querySelector('link[rel="canonical"]');
-  if (!link) {
-    link = document.createElement("link");
-    link.setAttribute("rel", "canonical");
-    document.head.appendChild(link);
-  }
-  link.setAttribute("href", href);
-}
-
-function usePageMeta(language, { title, description, type = "website" } = {}) {
-  const location = useLocation();
-
-  useEffect(() => {
-    const defaults = DEFAULT_META[language] || DEFAULT_META.nl;
-    const pageTitle = formatMetaTitle(title || defaults.title);
-    const pageDescription = toPlainMeta(description || defaults.description);
-    const canonical = `${SITE_URL}${location.pathname}`;
-
-    document.title = pageTitle;
-    upsertMeta("name", "description", pageDescription);
-    upsertMeta("property", "og:title", pageTitle);
-    upsertMeta("property", "og:description", pageDescription);
-    upsertMeta("property", "og:type", type);
-    upsertMeta("property", "og:site_name", SITE_NAME);
-    upsertMeta("property", "og:url", canonical);
-    upsertMeta("name", "twitter:card", "summary");
-    upsertMeta("name", "twitter:title", pageTitle);
-    upsertMeta("name", "twitter:description", pageDescription);
-    upsertCanonical(canonical);
-  }, [description, language, location.pathname, title, type]);
-}
-
-const getTextStats = (html = "") => {
-  const words = textFromHTML(html).trim().split(/\s+/).filter(Boolean).length;
-  return {
-    words,
-    minutes: Math.max(1, Math.ceil(words / 220)),
-  };
-};
-
-const slugify = (str = "") =>
-  str
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9-]+/g, "-")
-    .replace(/^-+|-+$/g, "");
 
 const prepareEssayContent = (html = "") => {
   const safeHTML = sanitizeHTML(html);
   const container = document.createElement("div");
   container.innerHTML = safeHTML;
-  const usedIds = new Set();
+  // Earlier manuscripts used a bold first line followed by a hard break.
+  // Lift only that pattern into the outline without editing the saved HTML.
+  for (const paragraph of container.querySelectorAll("p")) {
+    const first = paragraph.firstElementChild;
+    if (
+      !first?.matches("strong,b") ||
+      first.nextSibling?.nodeName !== "BR" ||
+      paragraph.firstChild !== first ||
+      !first.textContent.trim() ||
+      first.textContent.length > 140
+    )
+      continue;
+    const heading = document.createElement("h2");
+    heading.textContent = first.textContent;
+    paragraph.before(heading);
+    first.nextSibling.remove();
+    first.remove();
+    if (!paragraph.hasChildNodes()) paragraph.remove();
+  }
+  const usedIds = new Set([
+    "main-content",
+    "primary-navigation",
+    "essay-contents",
+  ]);
   const outline = [];
 
-  container.querySelectorAll("h2, h3").forEach((heading, index) => {
+  container.querySelectorAll("h1, h2, h3").forEach((heading, index) => {
     const text = heading.textContent?.replace(/\s+/g, " ").trim();
     if (!text) return;
 
@@ -820,7 +147,7 @@ const prepareEssayContent = (html = "") => {
 
     usedIds.add(id);
     heading.id = id;
-    heading.classList.add("scroll-mt-28");
+    heading.tabIndex = -1;
     outline.push({
       id,
       text,
@@ -829,51 +156,47 @@ const prepareEssayContent = (html = "") => {
   });
 
   return {
-    html: container.innerHTML,
+    markup: { __html: container.innerHTML },
+    opening: fold(container.textContent.trim().replace(/\s+/g, " ")),
     outline,
   };
 };
 
-const normalizeTranslations = (essay = {}) => ({
-  en: {
-    title:
-      essay.translations?.en?.title || essay.titleEn || essay.title_en || "",
-    excerpt:
-      essay.translations?.en?.excerpt ||
-      essay.excerptEn ||
-      essay.excerpt_en ||
-      "",
-    body: essay.translations?.en?.body || essay.bodyEn || essay.body_en || "",
-  },
-});
-
-const hasEnglishTranslation = (essay = {}) => {
-  const en = normalizeTranslations(essay).en;
-  return Boolean(en.title && en.excerpt && en.body);
-};
-
-const localizeEssay = (essay, language) => {
-  const translations = normalizeTranslations(essay);
-  if (language === "en") {
-    const en = translations.en;
-    const hasEnglish = Boolean(en.title || en.excerpt || en.body);
-    return {
-      ...essay,
-      displayTitle: en.title || copy.en.essays.notTranslatedTitle,
-      displayExcerpt: en.excerpt || copy.en.essays.notTranslatedBody,
-      displayBody: en.body || "",
-      hasRequestedLanguage: hasEnglish,
-    };
-  }
-
+function localizeEssay(essay, language) {
+  const translated = language === "en" && hasEnglishTranslation(essay);
+  const source = translated ? normalizeTranslations(essay).en : essay;
+  const contentLanguage = translated ? "en" : "nl";
   return {
     ...essay,
-    displayTitle: essay.title || copy.nl.essays.untitled,
-    displayExcerpt: essay.excerpt || copy.nl.essays.noExcerpt,
-    displayBody: essay.body || "",
-    hasRequestedLanguage: true,
+    displayTitle: source.title?.trim() || copy[contentLanguage].essays.untitled,
+    displayExcerpt: source.excerpt?.trim() || "",
+    displayBody: source.body || "",
+    contentLanguage,
+    hasRequestedLanguage: language === contentLanguage,
   };
-};
+}
+
+function indexEssay(essay, language) {
+  const entry = localizeEssay(essay, language);
+  const bodyText = textFromHTML(entry.displayBody);
+  const foldedBody = fold(bodyText);
+  const categories = essay.categories || [];
+  const labels = categories.map((id) => categoryLabels[language][id] || id);
+  const { minutes, words } = countWords(bodyText);
+  return {
+    ...entry,
+    categories,
+    minutes,
+    words,
+    bodyText,
+    foldedBody,
+    displayExcerpt: entry.displayExcerpt || toPlainMeta(bodyText, 145),
+    searchText:
+      fold([entry.displayTitle, entry.displayExcerpt, ...labels].join(" ")) +
+      " " +
+      foldedBody,
+  };
+}
 
 const buildClarusCorpus = (essays, language) =>
   essays
@@ -897,19 +220,6 @@ const buildClarusCorpus = (essays, language) =>
     })
     .filter(Boolean);
 
-const formatDate = (value, language) => {
-  if (!value) return language === "en" ? "No date" : "Geen datum";
-  try {
-    return new Intl.DateTimeFormat(language === "en" ? "en-GB" : "nl-NL", {
-      day: "numeric",
-      month: "long",
-      year: "numeric",
-    }).format(new Date(`${value}T00:00:00`));
-  } catch {
-    return value;
-  }
-};
-
 async function sha256(text) {
   const enc = new TextEncoder().encode(text);
   const hashBuffer = await crypto.subtle.digest("SHA-256", enc);
@@ -917,167 +227,199 @@ async function sha256(text) {
   return hashArray.map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-function cx(...classes) {
-  return classes.filter(Boolean).join(" ");
-}
-
 function useLanguage() {
-  const [language, setLanguage] = useState(() => {
-    const urlLanguage = new URLSearchParams(window.location.search).get("lang");
-    if (urlLanguage === "en") return "en";
-    const stored = localStorage.getItem("language");
-    return stored === "en" ? "en" : "nl";
-  });
+  const [params] = useSearchParams();
+  const requested = params.get("lang");
+  const [preferred, setPreferred] = useState(() =>
+    getPreference("language") === "en" ? "en" : "nl",
+  );
+  const language =
+    requested === "nl" || requested === "en" ? requested : preferred;
+  const location = useLocation();
+  const navigate = useNavigate();
 
   useEffect(() => {
     document.documentElement.lang = language;
     document.documentElement.classList.add("dark");
-    localStorage.setItem("language", language);
+    savePreference("language", language);
+    setPreferred(language);
   }, [language]);
 
-  return [language, setLanguage];
-}
-
-function useEssays(language, includeDrafts = false) {
-  const t = copy[language].firebase;
-  const [state, setState] = useState({
-    essays: [],
-    loading: true,
-    error: "",
-  });
-
-  useEffect(() => {
-    let settled = false;
-    const timeout = window.setTimeout(() => {
-      if (!settled) {
-        setState((current) => ({
-          ...current,
-          loading: false,
-          error: t.slow,
-        }));
-      }
-    }, 4500);
-
-    const qRef = includeDrafts
-      ? query(collection(db, "essays"), orderBy("date", "desc"))
-      : query(collection(db, "essays"), where("status", "==", "published"));
-    const unsubscribe = onSnapshot(
-      qRef,
-      (snap) => {
-        settled = true;
-        window.clearTimeout(timeout);
-        const essays = snap.docs
-          .map((d) => ({ id: d.id, ...d.data() }))
-          .sort((a, b) =>
-            String(b.date || "").localeCompare(String(a.date || "")),
-          );
-        setState({
-          essays,
-          loading: false,
-          error: "",
-        });
-      },
-      (err) => {
-        settled = true;
-        window.clearTimeout(timeout);
-        console.error("Essay sync failed:", err);
-        setState({
-          essays: [],
-          loading: false,
-          error: t.error,
-        });
-      },
-    );
-
-    return () => {
-      window.clearTimeout(timeout);
-      unsubscribe();
-    };
-  }, [includeDrafts, t.error, t.slow]);
-
-  return state;
-}
-
-function useReadingProgress(articleRef) {
-  const [progress, setProgress] = useState(0);
-
-  useEffect(() => {
-    const updateProgress = () => {
-      const article = articleRef.current;
-      if (!article) {
-        setProgress(0);
-        return;
-      }
-
-      const rect = article.getBoundingClientRect();
-      const articleTop = window.scrollY + rect.top;
-      const readableHeight = Math.max(
-        article.offsetHeight - window.innerHeight * 0.62,
-        1,
+  const changeLanguage = (code) => {
+    if (language === code) return;
+    setPreferred(code);
+    if (requested || location.hash || params.has("prompt")) {
+      const next = new URLSearchParams(params);
+      next.delete("lang");
+      next.delete("prompt");
+      navigate(
+        { search: next.toString(), hash: "" },
+        { state: location.state, replace: true },
       );
-      const current = window.scrollY - articleTop + window.innerHeight * 0.2;
-      const nextProgress = Math.min(
-        100,
-        Math.max(0, Math.round((current / readableHeight) * 100)),
-      );
-      setProgress(nextProgress);
-    };
-
-    updateProgress();
-    window.addEventListener("scroll", updateProgress, { passive: true });
-    window.addEventListener("resize", updateProgress);
-
-    return () => {
-      window.removeEventListener("scroll", updateProgress);
-      window.removeEventListener("resize", updateProgress);
-    };
-  }, [articleRef]);
-
-  return progress;
-}
-
-function useActiveHeading(outline) {
-  const [activeId, setActiveId] = useState("");
-
-  useEffect(() => {
-    if (!outline.length) {
-      setActiveId("");
-      return undefined;
     }
-
-    const headings = outline
-      .map((item) => document.getElementById(item.id))
-      .filter(Boolean);
-    if (!headings.length) return undefined;
-
-    const observer = new IntersectionObserver(
-      (entries) => {
-        const visible = entries
-          .filter((entry) => entry.isIntersecting)
-          .sort(
-            (a, b) => a.boundingClientRect.top - b.boundingClientRect.top,
-          )[0];
-        if (visible?.target?.id) setActiveId(visible.target.id);
-      },
-      {
-        rootMargin: "-18% 0px -64% 0px",
-        threshold: [0, 1],
-      },
-    );
-
-    headings.forEach((heading) => observer.observe(heading));
-    return () => observer.disconnect();
-  }, [outline]);
-
-  return activeId;
+  };
+  return [language, changeLanguage];
 }
+
+const ReadingList = createContext(null);
+const SAVED_KEY = "dgq:bookmarks";
+
+function useReadingList() {
+  const [ids, setIds] = useState(() => savedEssays(getPreference(SAVED_KEY)));
+  const [temporary, setTemporary] = useState(false);
+  const [message, setMessage] = useState(null);
+  useEffect(() => {
+    if (!message) return;
+    const timeout = setTimeout(() => setMessage(null), 2300);
+    return () => clearTimeout(timeout);
+  }, [message]);
+  useEffect(() => {
+    const sync = (event) => {
+      if (event.key === SAVED_KEY || event.key === null)
+        setIds(savedEssays(event.newValue));
+    };
+    window.addEventListener("storage", sync);
+    return () => window.removeEventListener("storage", sync);
+  }, []);
+  const toggle = (id) => {
+    const next = new Set(ids);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    setIds(next);
+    const saved = savePreference(SAVED_KEY, JSON.stringify([...next]));
+    setTemporary(!saved);
+    setMessage({ added: next.has(id), temporary: !saved });
+  };
+  return { ids, toggle, temporary, message };
+}
+
+function ReadingNotice({ language }) {
+  const { message } = useContext(ReadingList);
+  const nl = language === "nl";
+  return (
+    <div role="status" className="reading-notice">
+      {message && (
+        <span>
+          {message.added
+            ? message.temporary
+              ? nl
+                ? "Bewaard voor deze sessie"
+                : "Saved for this session"
+              : nl
+                ? "Toegevoegd aan je leeslijst"
+                : "Saved to your reading list"
+            : nl
+              ? "Verwijderd uit je leeslijst"
+              : "Removed from your reading list"}
+          {message.added && (
+            <Link to="/essays?saved=1">
+              {nl ? "Bekijken" : "View"} <ArrowRight size={14} />
+            </Link>
+          )}
+        </span>
+      )}
+    </div>
+  );
+}
+
+function BookmarkButton({ essay, language }) {
+  const { ids, toggle } = useContext(ReadingList);
+  const active = ids.has(essay.id);
+  const label =
+    language === "nl"
+      ? active
+        ? "Verwijder uit leeslijst"
+        : "Bewaar voor later"
+      : active
+        ? "Remove from reading list"
+        : "Save for later";
+  return (
+    <button
+      className="bookmark"
+      onClick={() => toggle(essay.id)}
+      title={label}
+      aria-label={label + " · " + essay.displayTitle}
+      aria-pressed={active}
+    >
+      <Bookmark
+        size={18}
+        strokeWidth={1.6}
+        fill={active ? "currentColor" : "none"}
+      />
+    </button>
+  );
+}
+
+// Lists arrive asynchronously. Remember the outgoing position before the
+// DOM shrinks and restore only once the destination has rendered its rows.
+const positions = new Map();
 
 function RouteScroll() {
-  const { pathname } = useLocation();
-  useEffect(() => {
-    window.scrollTo({ top: 0, behavior: "instant" });
-  }, [pathname]);
+  const { pathname, key } = useLocation();
+  const navigation = useNavigationType();
+  const previousPath = useRef(null);
+  useLayoutEffect(() => {
+    const previous = window.history.scrollRestoration;
+    window.history.scrollRestoration = "manual";
+    return () => {
+      window.history.scrollRestoration = previous;
+    };
+  }, []);
+  useLayoutEffect(() => {
+    if (previousPath.current !== pathname) {
+      previousPath.current = pathname;
+      const saved = navigation === "POP" ? positions.get(key) : undefined;
+      window.scrollTo(0, saved || 0);
+      if (navigation !== "POP")
+        document.getElementById("main-content")?.focus({ preventScroll: true });
+    }
+    const remember = () => {
+      positions.set(key, window.scrollY);
+      if (positions.size > 60) positions.delete(positions.keys().next().value);
+    };
+    window.addEventListener("scroll", remember, { passive: true });
+    return () => window.removeEventListener("scroll", remember);
+  }, [key, pathname, navigation]);
   return null;
+}
+
+function useRestorePosition(loading) {
+  const { key, state, hash } = useLocation();
+  const navigation = useNavigationType();
+  // Capture before the loading placeholder can clamp the scroll position.
+  const saved = useMemo(
+    () => (navigation === "POP" ? positions.get(key) : undefined),
+    [key, navigation],
+  );
+  useLayoutEffect(() => {
+    if (loading) return;
+    if (saved != null) {
+      window.scrollTo(0, saved);
+    } else if (hash) {
+      const section = document.getElementById(hash.slice(1));
+      if (!section) return;
+      const align = () => section.scrollIntoView();
+      align();
+      // Late text reflow and image dimensions can move an initial deep link.
+      const observer = new ResizeObserver(align);
+      observer.observe(section.parentElement);
+      const stop = () => observer.disconnect();
+      const timer = window.setTimeout(stop, 1800);
+      const events = ["wheel", "touchstart", "keydown", "pointerdown"];
+      events.forEach((name) =>
+        window.addEventListener(name, stop, { passive: true }),
+      );
+      return () => {
+        stop();
+        clearTimeout(timer);
+        events.forEach((name) => window.removeEventListener(name, stop));
+      };
+    } else if (state?.returnTo) {
+      const link = document.getElementById("read-" + state.returnTo);
+      link?.scrollIntoView({ block: "center" });
+      link?.focus({ preventScroll: true });
+    }
+  }, [loading, saved, state, hash, key]);
 }
 
 function LanguageControl({ language, setLanguage }) {
@@ -1103,6 +445,16 @@ function LanguageControl({ language, setLanguage }) {
 
 function Header({ language, setLanguage, admin, onSignOut }) {
   const t = copy[language];
+  const navigate = useNavigate();
+  const header = useRef(null);
+  const search = () => {
+    setMenuOpen(false);
+    if (location.pathname === "/essays") {
+      document.getElementById("search-essays")?.focus();
+    } else {
+      navigate("/essays", { state: { search: true } });
+    }
+  };
   const [menuOpen, setMenuOpen] = useState(false);
   const location = useLocation();
   const menuButton = useRef(null);
@@ -1116,40 +468,41 @@ function Header({ language, setLanguage, admin, onSignOut }) {
         menuButton.current?.focus();
       }
     };
-    if (menuOpen) document.addEventListener("keydown", close);
-    return () => document.removeEventListener("keydown", close);
+    const outside = (event) => {
+      if (!header.current?.contains(event.target)) setMenuOpen(false);
+    };
+    if (menuOpen) {
+      document.addEventListener("keydown", close);
+      document.addEventListener("pointerdown", outside);
+      document.addEventListener("focusin", outside);
+    }
+    return () => {
+      document.removeEventListener("keydown", close);
+      document.removeEventListener("pointerdown", outside);
+      document.removeEventListener("focusin", outside);
+    };
   }, [menuOpen]);
   return (
-    <header className="site-header">
+    <header className="site-header" ref={header}>
       <div className="site-header-inner">
-        <Link to="/" className="wordmark" aria-label="degrondvraag — start">
-          degrondvraag<span>.</span>
-        </Link>
-        <nav
-          id="primary-navigation"
-          className={cx("primary-navigation", menuOpen && "is-open")}
-          aria-label={language === "nl" ? "Hoofdnavigatie" : "Main navigation"}
+        <Link
+          to="/"
+          className="wordmark"
+          aria-label={"degrondvraag · " + t.nav.start}
         >
-          {[
-            ["/", t.nav.start],
-            ["/essays", t.nav.essays],
-            ["/clarus", t.nav.clarus],
-            ["/over", t.nav.about],
-          ].map(([path, label]) => (
-            <NavLink
-              key={path}
-              to={path}
-              end={path === "/"}
-              onClick={() => setMenuOpen(false)}
-            >
-              {label}
-            </NavLink>
-          ))}
-          {admin && <NavLink to="/admin">{t.nav.admin}</NavLink>}
-        </nav>
+          degrondvraag
+        </Link>
         <div className="header-controls">
+          <button
+            className="search-link"
+            aria-label={t.essays.search}
+            title={t.essays.search}
+            onClick={search}
+          >
+            <Search size={18} strokeWidth={1.6} />
+          </button>
           <LanguageControl language={language} setLanguage={setLanguage} />
-          {admin && (
+          {admin && location.pathname !== "/admin" && (
             <button
               className="icon-button"
               onClick={onSignOut}
@@ -1177,26 +530,30 @@ function Header({ language, setLanguage, admin, onSignOut }) {
             {menuOpen ? <X size={22} /> : <Menu size={22} />}
           </button>
         </div>
+        <nav
+          id="primary-navigation"
+          className={cx("primary-navigation", menuOpen && "is-open")}
+          aria-label={language === "nl" ? "Hoofdnavigatie" : "Main navigation"}
+        >
+          {[
+            ["/", t.nav.start],
+            ["/essays", t.nav.essays],
+            ["/clarus", t.nav.clarus],
+            ["/over", t.nav.about],
+          ].map(([path, label]) => (
+            <NavLink
+              key={path}
+              to={path}
+              end={path === "/"}
+              onClick={() => setMenuOpen(false)}
+            >
+              {label}
+            </NavLink>
+          ))}
+          {admin && <NavLink to="/admin">{t.nav.admin}</NavLink>}
+        </nav>
       </div>
     </header>
-  );
-}
-
-function StatusBadge({ status, language }) {
-  const live = status === "published";
-  const t = copy[language].status;
-  return (
-    <span
-      className={cx(
-        "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium",
-        live
-          ? "border-emerald-300/20 bg-emerald-300/10 text-emerald-300"
-          : "border-amber-300/20 bg-amber-300/10 text-amber-200",
-      )}
-    >
-      {live ? <CheckCircle2 size={13} /> : <FileText size={13} />}
-      {t[status] || status}
-    </span>
   );
 }
 
@@ -1212,38 +569,63 @@ function CategoryPills({ categories = [], language }) {
   ) : null;
 }
 
-function EssayCard({ essay, language, index = 0 }) {
-  const location = useLocation();
-  const localized = localizeEssay(essay, language);
-  const stats = getTextStats(localized.displayBody);
+function Marked({ text, terms }) {
+  if (!terms.length) return text;
+  return highlightedParts(text, terms).map((part, i) =>
+    i % 2 ? <mark key={i}>{part}</mark> : part,
+  );
+}
+
+function EssayTitle({ title, terms = [] }) {
+  const split = title.indexOf(" - ");
+  if (split < 1) return <Marked text={title} terms={terms} />;
   return (
-    <Link
-      to={"/essays/" + essay.id}
-      state={{
-        archive:
-          location.pathname === "/essays"
-            ? location.pathname + location.search
-            : "/essays",
-      }}
-      className="essay-card"
-    >
-      <div className="essay-card-top">
-        <span className="essay-number">
+    <>
+      <Marked text={title.slice(0, split)} terms={terms} />
+      <span className="subtitle">
+        {" "}
+        <Marked text={title.slice(split + 3)} terms={terms} />
+      </span>
+    </>
+  );
+}
+
+function EssayRow({ essay, language, index, terms = [] }) {
+  const location = useLocation();
+  const Heading = location.pathname === "/" ? "h3" : "h2";
+  return (
+    <article className="essay-row">
+      <Link
+        id={"read-" + essay.id}
+        to={"/essays/" + essay.id}
+        state={{ archive: location.pathname + location.search }}
+        className="essay-card"
+        aria-labelledby={"title-" + essay.id}
+      >
+        <span className="essay-number" aria-hidden="true">
           {String(index + 1).padStart(2, "0")}
         </span>
-        <CategoryPills categories={essay.categories} language={language} />
-      </div>
-      <h3>{localized.displayTitle}</h3>
-      <p className="essay-excerpt">{localized.displayExcerpt}</p>
-      <div className="essay-card-bottom">
-        <span>
-          {formatDate(essay.date, language)}
-          <span className="meta-separator">/</span>
-          {copy[language].essays.readingTime(stats.minutes)}
-        </span>
-        <ArrowRight size={20} aria-hidden="true" />
-      </div>
-    </Link>
+        <div lang={essay.contentLanguage}>
+          <Heading id={"title-" + essay.id}>
+            <EssayTitle title={essay.displayTitle} terms={terms} />
+          </Heading>
+          <p className="essay-excerpt">
+            <Marked text={searchExcerpt(essay, terms)} terms={terms} />
+          </p>
+        </div>
+        <div className="essay-details">
+          {!essay.hasRequestedLanguage && <span>In Dutch</span>}
+          <CategoryPills categories={essay.categories} language={language} />
+          <span>
+            {formatDate(essay.date, language)}{" "}
+            <span className="meta-separator">·</span>{" "}
+            {copy[language].essays.readingTime(essay.minutes)}
+          </span>
+        </div>
+        <ArrowUpRight size={22} strokeWidth={1.5} aria-hidden="true" />
+      </Link>
+      <BookmarkButton essay={essay} language={language} />
+    </article>
   );
 }
 
@@ -1263,63 +645,34 @@ function HomePage({ language }) {
   const nl = language === "nl";
   usePageMeta(language, { title: t.home.title, description: t.home.intro });
   const { essays, loading, error } = useEssays(language);
-  const published = essays.filter((essay) => essay.status === "published");
-  const latest = published.slice(0, 3);
+  useRestorePosition(loading);
+  const latest = useMemo(
+    () => essays.slice(0, 3).map((essay) => indexEssay(essay, language)),
+    [essays, language],
+  );
   return (
     <div className="home-page page-width">
-      <section
-        className="night-hero"
-        aria-label={nl ? "Over degrondvraag" : "About degrondvraag"}
-      >
-        <div className="hero-masthead">
-          <span>
-            {nl
-              ? "Een persoonlijk essayarchief"
-              : "An independent essay archive"}
-          </span>
-          <span>
-            {nl ? "Geloof, moraal & bestaan" : "Faith, morality & existence"}
-          </span>
-        </div>
-        <h1 className="night-title">
-          degrondvraag<span aria-hidden="true">_</span>
+      <section className="night-hero" aria-labelledby="home-title">
+        <h1 className="night-title" id="home-title">
+          degrondvraag
         </h1>
         <div className="night-introduction">
           <p className="night-statement">
-            {nl ? (
-              <>
-                Wat nemen we
-                <br />
-                voor waar aan?
-              </>
-            ) : (
-              <>
-                What do we
-                <br />
-                take for granted?
-              </>
-            )}
+            {nl
+              ? "Wat nemen we voor waar aan?"
+              : "What do we take for granted?"}
           </p>
           <p className="night-description">
             {nl
-              ? "Ik schrijf over geloof, moraal en bestaan. Om te onderzoeken waar mijn overtuigingen vandaan komen. En waar ze ophouden te kloppen."
-              : "I write about faith, morality and existence. To examine where my convictions come from. And where they stop making sense."}
+              ? "Ik schrijf over geloof, moraal en bestaan. Waar komen mijn overtuigingen vandaan? En wanneer houden ze op te kloppen?"
+              : "I write about faith, morality and existence. Where do my convictions come from? And when do they stop making sense?"}
           </p>
           <Link className="night-read" to="/essays">
             {nl ? "Lees de essays" : "Read the essays"}
-            <ArrowRight size={20} />
+            <ArrowRight size={20} strokeWidth={1.6} />
           </Link>
         </div>
         <QuestionField language={language} />
-        <div className="hero-baseline">
-          <span>
-            {nl ? "Geen definitieve antwoorden." : "No final answers."}
-          </span>
-          <a href="#recent-essays">
-            {nl ? "Verder lezen" : "Keep reading"}
-            <span aria-hidden="true">↓</span>
-          </a>
-        </div>
       </section>
       <section id="recent-essays" className="latest-section">
         <div className="section-heading">
@@ -1328,20 +681,20 @@ function HomePage({ language }) {
             {nl ? "Volledig archief" : "Full archive"}
             {!loading && !error && (
               <span className="index-count">
-                {String(published.length).padStart(2, "0")}
+                {String(essays.length).padStart(2, "0")}
               </span>
             )}
             <ArrowRight size={16} />
           </Link>
         </div>
         {loading ? (
-          <SkeletonGrid />
+          <SkeletonRows />
         ) : error ? (
-          <EmptyState title={t.firebase.loadTitle} body={error} />
+          <ArchiveError language={language} error={error} />
         ) : latest.length ? (
           <div className="essay-grid">
             {latest.map((essay, index) => (
-              <EssayCard
+              <EssayRow
                 key={essay.id}
                 essay={essay}
                 index={index}
@@ -1367,7 +720,11 @@ function HomePage({ language }) {
         >
           <h2>{nl ? "Onderwerpen" : "Subjects"}</h2>
           <div>
-            {CATEGORIES.map((category) => (
+            {CATEGORIES.filter(
+              (category) =>
+                loading ||
+                essays.some((essay) => essay.categories?.includes(category)),
+            ).map((category) => (
               <Link
                 key={category}
                 to={"/essays?category=" + encodeURIComponent(category)}
@@ -1398,18 +755,31 @@ function HomePage({ language }) {
   );
 }
 
-function SkeletonGrid() {
+function ArchiveError({ error, language }) {
+  const t = copy[language];
   return (
-    <div className="grid gap-4 md:grid-cols-3">
-      {[0, 1, 2].map((item) => (
-        <div
-          key={item}
-          className="min-h-[220px] animate-pulse rounded-lg border border-line bg-wash p-5"
+    <EmptyState
+      title={t.firebase.loadTitle}
+      body={error}
+      action={
+        <button
+          className="text-link mt-4"
+          onClick={() => window.location.reload()}
         >
-          <div className="h-4 w-28 rounded bg-wash" />
-          <div className="mt-8 h-6 w-3/4 rounded bg-wash" />
-          <div className="mt-4 h-4 rounded bg-wash" />
-          <div className="mt-2 h-4 w-5/6 rounded bg-wash" />
+          <RefreshCcw size={14} /> {t.actions.refresh}
+        </button>
+      }
+    />
+  );
+}
+
+function SkeletonRows() {
+  return (
+    <div className="essay-grid" aria-hidden="true">
+      {[0, 1, 2].map((item) => (
+        <div key={item} className="skeleton-row animate-pulse">
+          <div className="h-6 w-1/2 bg-wash" />
+          <div className="mt-4 h-3 w-3/4 bg-wash" />
         </div>
       ))}
     </div>
@@ -1421,68 +791,47 @@ function EssaysOverviewPage({ language }) {
   const nl = language === "nl";
   usePageMeta(language, { title: t.essays.title, description: t.essays.intro });
   const { essays, loading, error } = useEssays(language);
+  const { ids, temporary } = useContext(ReadingList);
+  const location = useLocation();
   const [params, setParams] = useSearchParams();
   const selectedCategory = CATEGORIES.includes(params.get("category"))
     ? params.get("category")
     : "all";
   const search = params.get("q") || "";
   const sort = params.get("sort") || "newest";
-  const updateFilter = (key, value) => {
-    setParams(
-      (current) => {
-        const next = new URLSearchParams(current);
-        if (value && value !== "all" && value !== "newest")
-          next.set(key, value);
-        else next.delete(key);
-        return next;
-      },
-      { replace: true },
-    );
-  };
-  const allPublishedEssays = essays.filter(
-    (essay) => essay.status === "published",
+  const saved = params.get("saved") === "1";
+  const update = (changes) =>
+    setParams(changeFilters(params, changes), { replace: true });
+  const index = useMemo(
+    () => essays.map((essay) => indexEssay(essay, language)),
+    [essays, language],
   );
-  const filtered = allPublishedEssays
-    .filter((essay) => {
-      const localized = localizeEssay(essay, language);
-      const text = [
-        localized.displayTitle,
-        localized.displayExcerpt,
-        textFromHTML(localized.displayBody),
-        ...(essay.categories || []).map(
-          (c) => categoryLabels[language][c] || c,
-        ),
-      ]
-        .join(" ")
-        .toLowerCase();
-      return (
-        (selectedCategory === "all" ||
-          (essay.categories || []).includes(selectedCategory)) &&
-        text.includes(search.trim().toLowerCase())
-      );
-    })
-    .sort((a, b) =>
-      sort === "oldest"
-        ? String(a.date).localeCompare(String(b.date))
-        : sort === "title"
-          ? localizeEssay(a, language).displayTitle.localeCompare(
-              localizeEssay(b, language).displayTitle,
-              language,
-            )
-          : String(b.date).localeCompare(String(a.date)),
+  const terms = searchTerms(search);
+  const savedCount = index.filter((entry) => ids.has(entry.id)).length;
+  const results = index.filter(
+    (entry) => (!saved || ids.has(entry.id)) && matchesEssay(entry, terms),
+  );
+  const filtered = results.filter(
+    (entry) =>
+      selectedCategory === "all" || entry.categories.includes(selectedCategory),
+  );
+  if (sort === "oldest") filtered.reverse();
+  if (sort === "title")
+    filtered.sort((a, b) =>
+      a.displayTitle.localeCompare(b.displayTitle, language),
     );
+  if (sort === "short") filtered.sort((a, b) => a.words - b.words);
+  useRestorePosition(loading);
+  const inputRef = useRef(null);
+  useEffect(() => {
+    if (location.state?.search)
+      inputRef.current?.focus({ preventScroll: true });
+  }, [location.state]);
+
   return (
     <section className="archive-page page-width">
       <div className="archive-heading">
-        <div>
-          <p className="eyebrow">{nl ? "Het archief" : "The archive"}</p>
-          <h1>{nl ? "Essays." : "Essays."}</h1>
-          <p>
-            {nl
-              ? "Over geloof, moraal en bestaan."
-              : "On faith, morality and existence."}
-          </p>
-        </div>
+        <h1>Essays</h1>
         <Link
           className="text-link"
           to={
@@ -1490,30 +839,37 @@ function EssaysOverviewPage({ language }) {
             encodeURIComponent(t.essays.clarusShortcutPrompt)
           }
         >
-          {nl ? "Laat Clarus je op weg helpen" : "Let Clarus help you begin"}
+          {nl ? "Laat Clarus je op weg helpen" : "Find an essay with Clarus"}{" "}
           <ArrowRight size={16} />
         </Link>
       </div>
       <div className="archive-tools">
         <label className="archive-search">
-          <Search size={18} aria-hidden="true" />
+          <Search size={19} aria-hidden="true" />
           <input
             type="search"
+            id="search-essays"
+            ref={inputRef}
+            autoComplete="off"
             aria-label={t.essays.search}
-            placeholder={
-              nl
-                ? "Zoek een titel, begrip of gedachte…"
-                : "Search a title, concept or thought…"
-            }
+            placeholder={nl ? "Zoek in alle teksten…" : "Search all essays…"}
             value={search}
-            onChange={(e) => updateFilter("q", e.target.value)}
+            onChange={(e) => update({ q: e.target.value })}
           />
         </label>
+        <button
+          className="archive-saved"
+          aria-pressed={saved}
+          onClick={() => update({ saved: saved ? null : "1" })}
+        >
+          <Bookmark size={16} fill={saved ? "currentColor" : "none"} />
+          {nl ? "Bewaard" : "Saved"} <span>{savedCount}</span>
+        </button>
         <label className="archive-sort">
-          <span>{nl ? "Sorteer op" : "Sort by"}</span>
+          <span className="sr-only">{nl ? "Sorteer op" : "Sort by"}</span>
           <select
             value={sort}
-            onChange={(e) => updateFilter("sort", e.target.value)}
+            onChange={(e) => update({ sort: e.target.value })}
           >
             <option value="newest">
               {nl ? "Nieuwste eerst" : "Newest first"}
@@ -1521,8 +877,12 @@ function EssaysOverviewPage({ language }) {
             <option value="oldest">
               {nl ? "Oudste eerst" : "Oldest first"}
             </option>
+            <option value="short">
+              {nl ? "Kortste eerst" : "Shortest first"}
+            </option>
             <option value="title">{nl ? "Titel A–Z" : "Title A–Z"}</option>
           </select>
+          <ChevronDown size={16} />
         </label>
       </div>
       <div
@@ -1534,51 +894,76 @@ function EssaysOverviewPage({ language }) {
           <button
             key={category}
             aria-pressed={selectedCategory === category}
-            onClick={() => updateFilter("category", category)}
+            onClick={() => update({ category })}
           >
             {category === "all"
               ? t.essays.all
               : categoryLabels[language][category]}
             <span>
               {category === "all"
-                ? allPublishedEssays.length
-                : allPublishedEssays.filter((e) =>
-                    (e.categories || []).includes(category),
-                  ).length}
+                ? results.length
+                : results.filter((e) => e.categories.includes(category)).length}
             </span>
           </button>
         ))}
       </div>
-      <div className="archive-results" role="status">
-        {loading
-          ? t.firebase.loading
-          : error
-            ? t.firebase.loadTitle
-            : filtered.length +
-              " " +
-              (filtered.length === 1 ? "essay" : "essays")}
-        {(search || selectedCategory !== "all") && (
-          <button className="text-link" onClick={() => setParams({})}>
-            {nl ? "Wis filters" : "Clear filters"}
-            <X size={14} />
+      <div className="archive-results">
+        <span role="status">
+          {loading
+            ? t.firebase.loading
+            : error
+              ? ""
+              : filtered.length +
+                (filtered.length === 1 ? " essay" : " essays")}
+          {saved &&
+            !loading &&
+            (temporary
+              ? nl
+                ? " · Alleen deze sessie"
+                : " · This session only"
+              : nl
+                ? " · In deze browser"
+                : " · In this browser")}
+        </span>
+        {(search || saved || selectedCategory !== "all") && (
+          <button
+            className="text-link"
+            onClick={() => update({ q: "", category: "", saved: "" })}
+          >
+            {nl ? "Wis filters" : "Clear filters"} <X size={14} />
           </button>
         )}
       </div>
       {loading ? (
-        <SkeletonGrid />
+        <SkeletonRows />
       ) : error ? (
-        <EmptyState title={t.firebase.loadTitle} body={error} />
+        <ArchiveError language={language} error={error} />
       ) : filtered.length ? (
-        <div className="essay-grid archive-grid">
+        <div className="essay-grid">
           {filtered.map((essay, index) => (
-            <EssayCard
+            <EssayRow
               key={essay.id}
               essay={essay}
+              terms={terms}
               index={index}
               language={language}
             />
           ))}
         </div>
+      ) : saved && !savedCount ? (
+        <EmptyState
+          title={nl ? "Je leeslijst is nog leeg" : "Your reading list is empty"}
+          body={
+            nl
+              ? "Gebruik het bladwijzericoon bij een essay om het in deze browser te bewaren."
+              : "Use the bookmark beside an essay to keep it in this browser."
+          }
+          action={
+            <Link className="text-link mt-4" to="/essays">
+              {t.actions.allEssays} <ArrowRight size={16} />
+            </Link>
+          }
+        />
       ) : (
         <EmptyState
           title={t.essays.emptyTitle}
@@ -1593,324 +978,434 @@ function EssaysOverviewPage({ language }) {
   );
 }
 
-function ReadingCompass({ progress, outline, activeId, stats, language }) {
-  const t = copy[language].essays;
+function ReaderTools({
+  essay,
+  language,
+  contentRef,
+  outline,
+  onAsk,
+  large,
+  onResize,
+}) {
+  const nl = language === "nl";
+  const t = copy[language];
+  const location = useLocation();
+  const [progress, setProgress] = useState(0);
+  const [pinned, setPinned] = useState(false);
+  const [active, setActive] = useState("");
+  const [expanded, setExpanded] = useState(false);
+  const [notice, setNotice] = useState("");
+  const toggle = useRef(null);
+  const nav = useRef(null);
+  const bar = useRef(null);
+  const back = location.state?.archive || "/essays";
+  const sizeLabel = nl ? "Grotere tekst" : "Larger text";
+  const copyLabel = nl ? "Kopieer link" : "Copy link";
+  const contents = nl ? "Inhoud" : "Contents";
+
+  useEffect(() => {
+    const article = contentRef.current;
+    const toolbar = bar.current;
+    const headings = outline
+      .map(({ id }) => document.getElementById(id))
+      .filter(Boolean);
+    let frame = 0;
+    const update = () => {
+      frame = 0;
+      const { top, bottom } = article.getBoundingClientRect();
+      const offset = toolbar.offsetHeight + 20;
+      setPinned(toolbar.parentElement.getBoundingClientRect().top <= 0);
+      const percent = readingPercent(top, bottom, window.innerHeight, offset);
+      setProgress(percent);
+      const current = headings.findLast(
+        (h) => h.getBoundingClientRect().top <= offset + 45,
+      );
+      setActive(percent === 100 ? headings.at(-1)?.id : current?.id);
+    };
+    const schedule = () => {
+      if (!frame) frame = requestAnimationFrame(update);
+    };
+    const observer = new ResizeObserver(schedule);
+    observer.observe(article);
+    observer.observe(toolbar);
+    window.addEventListener("scroll", schedule, { passive: true });
+    window.addEventListener("resize", schedule);
+    update();
+    return () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+      window.removeEventListener("scroll", schedule);
+      window.removeEventListener("resize", schedule);
+    };
+  }, [contentRef, outline]);
+
+  useEffect(() => {
+    if (!expanded) return;
+    const outside = (e) => {
+      if (
+        !nav.current?.contains(e.target) &&
+        !toggle.current?.contains(e.target)
+      )
+        setExpanded(false);
+    };
+    const escape = (e) => {
+      if (e.key === "Escape") {
+        setExpanded(false);
+        toggle.current?.focus();
+      }
+    };
+    document.addEventListener("keydown", escape);
+    document.addEventListener("focusin", outside);
+    document.addEventListener("pointerdown", outside);
+    return () => {
+      document.removeEventListener("keydown", escape);
+      document.removeEventListener("focusin", outside);
+      document.removeEventListener("pointerdown", outside);
+    };
+  }, [expanded]);
+
+  useEffect(() => {
+    if (!notice) return;
+    const timeout = setTimeout(() => setNotice(""), 2400);
+    return () => clearTimeout(timeout);
+  }, [notice]);
+
+  const copyLink = async () => {
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.set("lang", language);
+      await navigator.clipboard.writeText(url.href);
+      setNotice("success");
+    } catch {
+      setNotice("error");
+    }
+  };
 
   return (
-    <>
-      <div
-        className="reading-progress-line fixed inset-x-0 z-30 h-px bg-wash"
-        aria-hidden="true"
-      >
-        <div
-          className="h-full bg-accent shadow-none transition-[width] duration-150"
-          style={{ width: `${progress}%` }}
-        />
-      </div>
-
-      <aside className="fixed right-5 top-28 z-30 hidden w-[260px] 2xl:block">
-        <div className="reading-compass-shell rounded-lg border border-line bg-surface p-4 shadow-none backdrop-blur-xl">
-          <div className="flex items-center justify-between gap-3 border-b border-line pb-3">
-            <div className="inline-flex items-center gap-2 text-xs font-medium text-muted">
-              <FileText size={14} />
-              {t.readingTime(stats.minutes)}
-            </div>
-            <span className="rounded border border-accent/30 bg-accent/10 px-2 py-1 text-[11px] font-semibold text-accent">
-              {t.progress(progress)}
-            </span>
-          </div>
-
+    <div className="reader-slot">
+      <div className={cx("reader-tools", pinned && "is-pinned")} ref={bar}>
+        <div className="reader-actions page-width">
+          <Link
+            className="reader-back"
+            to={back}
+            state={{ returnTo: essay.id }}
+            aria-label={t.actions.back}
+          >
+            <ArrowLeft size={18} />
+            <span>{back === "/" ? t.nav.start : t.nav.essays}</span>
+          </Link>
+          <span
+            className="reader-percent"
+            aria-label={t.essays.progress(progress)}
+          >
+            {progress}%
+          </span>
           {outline.length > 0 && (
-            <nav className="mt-3" aria-label={t.outline}>
-              <p className="mb-2 text-xs font-semibold uppercase tracking-[0.18em] text-muted">
-                {t.outline}
-              </p>
-              <ol className="max-h-[36vh] space-y-1 overflow-y-auto pr-1">
-                {outline.map((item) => (
-                  <li key={item.id}>
-                    <a
-                      href={`#${item.id}`}
-                      className={cx(
-                        "relative block rounded px-2 py-1.5 text-xs leading-5 transition hover:bg-wash hover:text-accent",
-                        activeId === item.id
-                          ? "bg-accent/10 text-accent shadow-none"
-                          : "text-muted",
-                        item.level === 3 && "pl-5",
-                      )}
-                    >
-                      {item.text}
-                    </a>
-                  </li>
-                ))}
-              </ol>
-            </nav>
+            <>
+              <button
+                ref={toggle}
+                aria-expanded={expanded}
+                aria-controls="essay-contents"
+                title={contents}
+                aria-label={contents}
+                onClick={() => setExpanded(!expanded)}
+              >
+                <List size={19} />
+                <span>{contents}</span>
+              </button>
+              {expanded && (
+                <nav
+                  className="reader-outline"
+                  ref={nav}
+                  id="essay-contents"
+                  aria-label={contents}
+                >
+                  <ol>
+                    {outline.map((item) => (
+                      <li
+                        key={item.id}
+                        className={item.level === 3 ? "pl-4" : ""}
+                      >
+                        <Link
+                          to={{ search: location.search, hash: "#" + item.id }}
+                          state={location.state}
+                          replace
+                          aria-current={
+                            active === item.id ? "location" : undefined
+                          }
+                          onClick={() => {
+                            setExpanded(false);
+                            document
+                              .getElementById(item.id)
+                              ?.focus({ preventScroll: true });
+                          }}
+                        >
+                          {item.text}
+                        </Link>
+                      </li>
+                    ))}
+                  </ol>
+                </nav>
+              )}
+            </>
+          )}
+          <button
+            aria-pressed={large}
+            onClick={onResize}
+            aria-label={sizeLabel}
+            title={sizeLabel}
+          >
+            <Type size={18} />
+          </button>
+          <BookmarkButton essay={essay} language={language} />
+          <button onClick={copyLink} aria-label={copyLabel} title={copyLabel}>
+            {notice === "success" ? <Check size={18} /> : <Link2 size={18} />}
+          </button>
+          <button
+            className="reader-ask"
+            onClick={onAsk}
+            aria-label={t.actions.askClarus}
+            title={t.actions.askClarus}
+          >
+            <MessageSquare size={17} />
+            <span>{t.actions.askClarus}</span>
+          </button>
+          {notice && (
+            <span className="reader-notice" role="status">
+              {notice === "success"
+                ? nl
+                  ? "Link gekopieerd"
+                  : "Link copied"
+                : nl
+                  ? "Kopieer de link uit de adresbalk."
+                  : "Copy the link from the address bar."}
+            </span>
           )}
         </div>
-      </aside>
-    </>
-  );
-}
-
-function EssayCommandBar({ progress, language, onBack, onAsk }) {
-  const t = copy[language];
-
-  return (
-    <div className="pointer-events-none fixed inset-x-0 bottom-4 z-30 flex justify-center px-4">
-      <div className="essay-command-bar pointer-events-auto flex w-full max-w-2xl items-center gap-2 rounded-lg border border-accent/30 bg-surface p-2 shadow-none backdrop-blur-xl">
-        <button
-          type="button"
-          onClick={onBack}
-          className="grid h-10 w-10 shrink-0 place-items-center rounded-md border border-line bg-wash text-ink transition hover:border-accent/30 hover:text-ink"
-          aria-label={t.actions.back}
-          title={t.actions.back}
-        >
-          <ArrowLeft size={17} />
-        </button>
-        <Link
-          to="/essays"
-          className="grid h-10 w-10 shrink-0 place-items-center rounded-md border border-line bg-wash text-ink transition hover:border-accent/30 hover:text-ink"
-          aria-label={t.actions.backToEssays}
-          title={t.actions.backToEssays}
-        >
-          <FileText size={17} />
-        </Link>
-        <div className="min-w-0 flex-1 px-2">
-          <div className="mb-1 flex items-center justify-between gap-3 text-[11px] font-medium uppercase tracking-[0.16em] text-muted">
-            <span className="truncate">
-              {language === "nl" ? "Leesvoortgang" : "Reading progress"}
-            </span>
-            <span className="shrink-0 text-accent">
-              {copy[language].essays.progress(progress)}
-            </span>
-          </div>
-          <div className="h-1.5 overflow-hidden rounded-full bg-wash">
-            <div
-              className="h-full rounded-full bg-accent shadow-none transition-[width] duration-150"
-              style={{ width: `${progress}%` }}
-            />
-          </div>
-        </div>
-        <button
-          type="button"
-          onClick={onAsk}
-          aria-label={t.actions.askClarus}
-          className="inline-flex h-10 shrink-0 items-center gap-2 rounded-md bg-accent px-3 text-sm font-semibold text-paper transition hover:bg-ink"
-        >
-          <MessageSquare size={16} />
-          <span className="hidden sm:inline">{t.actions.askClarus}</span>
-        </button>
+        <div
+          className="reading-progress-line"
+          style={{ transform: "scaleX(" + progress / 100 + ")" }}
+        />
       </div>
     </div>
   );
 }
 
 function EssayPage({ language }) {
-  const t = copy[language];
   const { id } = useParams();
-  const navigate = useNavigate();
-  const location = useLocation();
-  const backToArchive = () => navigate(location.state?.archive || "/essays");
+  return <Reader key={id} id={id} language={language} />;
+}
+
+function Reader({ language, id }) {
+  const t = copy[language];
   const [essay, setEssay] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [chatOpen, setChatOpen] = useState(false);
-  const articleRef = useRef(null);
-  const localized = essay ? localizeEssay(essay, language) : null;
-  const preparedContent = useMemo(
-    () => prepareEssayContent(localized?.displayBody || ""),
+  const [large, setLarge] = useState(
+    () => getPreference("dgq:text") === "large",
+  );
+  const contentRef = useRef(null);
+  const readingAnchor = useRef(null);
+  useLayoutEffect(() => {
+    const anchor = readingAnchor.current;
+    if (!anchor) return;
+    readingAnchor.current = null;
+    const article = contentRef.current;
+    const restore = () => {
+      const element = article.children[anchor.index];
+      if (!element) return;
+      const rect = element.getBoundingClientRect();
+      window.scrollBy(
+        0,
+        rect.top + rect.height * anchor.fraction - anchor.line,
+      );
+    };
+    restore();
+    const observer = new ResizeObserver(restore);
+    observer.observe(article);
+    const stop = setTimeout(() => observer.disconnect(), 500);
+    return () => {
+      observer.disconnect();
+      clearTimeout(stop);
+    };
+  }, [large]);
+  const localized = useMemo(
+    () => (essay ? localizeEssay(essay, language) : null),
+    [essay, language],
+  );
+  const content = useMemo(
+    () => prepareEssayContent(localized?.displayBody),
     [localized?.displayBody],
   );
   const readingStats = useMemo(
-    () => getTextStats(localized?.displayBody || ""),
+    () => getTextStats(localized?.displayBody),
     [localized?.displayBody],
   );
-  const readingProgress = useReadingProgress(articleRef);
-  const activeHeading = useActiveHeading(preparedContent.outline);
+  useRestorePosition(loading);
 
   usePageMeta(language, {
-    title: localized?.hasRequestedLanguage
-      ? localized.displayTitle
-      : t.essays.title,
-    description: localized?.hasRequestedLanguage
-      ? localized.displayExcerpt || textFromHTML(localized.displayBody)
-      : error || t.essays.intro,
+    title: localized?.displayTitle || t.essays.title,
+    description: localized?.displayExcerpt || t.essays.intro,
     type: "article",
   });
 
   useEffect(() => {
     let cancelled = false;
-
-    const fetchEssay = async () => {
-      try {
-        setLoading(true);
-        const snap = await getDoc(doc(db, "essays", id));
+    getDoc(doc(db, "essays", id))
+      .then((snap) => {
         if (cancelled) return;
         if (snap.exists() && snap.data().status === "published") {
-          setEssay({ id: snap.id, ...snap.data() });
-          setError("");
-        } else {
-          setEssay(null);
-          setError(t.essays.unavailableBody);
-        }
-      } catch (err) {
-        console.error("Essay fetch failed:", err);
-        if (!cancelled) {
-          setEssay(null);
-          setError(t.essays.fetchError);
-        }
-      } finally {
+          setEssay({ ...snap.data(), id: snap.id });
+        } else setError("unavailableBody");
+      })
+      .catch(() => {
+        if (!cancelled) setError("fetchError");
+      })
+      .finally(() => {
         if (!cancelled) setLoading(false);
-      }
-    };
-
-    fetchEssay();
+      });
     return () => {
       cancelled = true;
     };
-  }, [id, t.essays.fetchError, t.essays.unavailableBody]);
+  }, [id]);
 
-  if (loading) {
+  if (loading)
     return (
-      <div className="mx-auto max-w-3xl px-4 py-16">
-        <div className="h-5 w-32 animate-pulse rounded bg-wash" />
-        <div className="mt-8 h-12 w-3/4 animate-pulse rounded bg-wash" />
-        <div className="mt-8 space-y-3">
-          <div className="h-4 animate-pulse rounded bg-wash" />
-          <div className="h-4 w-5/6 animate-pulse rounded bg-wash" />
-          <div className="h-4 w-2/3 animate-pulse rounded bg-wash" />
-        </div>
+      <div
+        className="reader-column py-16"
+        role="status"
+        aria-label={t.firebase.loading}
+      >
+        <div className="h-5 w-32 animate-pulse bg-wash" />
+        <div className="mt-8 h-12 w-3/4 animate-pulse bg-wash" />
+        <div className="mt-8 h-4 animate-pulse bg-wash" />
       </div>
     );
-  }
 
-  if (!essay) {
+  if (!essay)
     return (
-      <section className="mx-auto max-w-3xl px-4 py-16">
+      <section className="reader-column py-16">
         <EmptyState
           title={t.essays.unavailableTitle}
-          body={error || t.essays.unavailableBody}
+          body={t.essays[error]}
           action={
-            <button
-              onClick={() => navigate("/essays")}
-              className="mt-5 inline-flex items-center gap-2 rounded-md bg-accent px-4 py-2.5 text-sm font-semibold text-paper"
-            >
-              <ArrowLeft size={16} />
-              {t.actions.backToEssays}
-            </button>
+            <Link className="text-link mt-5" to="/essays">
+              <ArrowLeft size={16} /> {t.actions.backToEssays}
+            </Link>
           }
         />
       </section>
     );
-  }
 
-  const clarusEssay = {
-    ...essay,
-    title: localized.displayTitle,
-    body: localized.displayBody,
+  const { displayTitle, displayBody, displayExcerpt, contentLanguage } =
+    localized;
+  const showIntro =
+    displayExcerpt && !content.opening.startsWith(fold(displayExcerpt));
+  const toggleSize = () => {
+    const line = 88;
+    const article = contentRef.current;
+    if (article.getBoundingClientRect().top < line) {
+      const index = Array.from(article.children).findIndex(
+        (el) => el.getBoundingClientRect().bottom > line,
+      );
+      if (index >= 0) {
+        const rect = article.children[index].getBoundingClientRect();
+        readingAnchor.current =
+          rect.top >= line - 24
+            ? { index, line: rect.top, fraction: 0 }
+            : { index, line, fraction: (line - rect.top) / (rect.height || 1) };
+      }
+    }
+    savePreference("dgq:text", large ? "normal" : "large");
+    setLarge(!large);
   };
 
-  if (!localized.hasRequestedLanguage) {
-    return (
-      <section className="mx-auto max-w-3xl px-4 py-16">
-        <EmptyState
-          title={t.essays.notTranslatedTitle}
-          body={t.essays.notTranslatedBody}
-          action={
-            <button
-              onClick={() => navigate("/essays")}
-              className="mt-5 inline-flex items-center gap-2 rounded-md bg-accent px-4 py-2.5 text-sm font-semibold text-paper"
-            >
-              <ArrowLeft size={16} />
-              {t.actions.backToEssays}
-            </button>
-          }
-        />
-      </section>
-    );
-  }
-
   return (
-    <>
-      <ReadingCompass
-        progress={readingProgress}
-        outline={preparedContent.outline}
-        activeId={activeHeading}
-        stats={readingStats}
+    <div className="reader">
+      <ReaderTools
+        essay={localized}
         language={language}
-      />
-
-      <article
-        ref={articleRef}
-        className="essay-reading mx-auto max-w-3xl px-4 pt-12 pb-28 sm:px-6"
-      >
-        <button
-          onClick={backToArchive}
-          className="mb-8 inline-flex items-center gap-2 rounded-md border border-line bg-wash px-3 py-2 text-sm font-medium text-ink transition hover:border-accent/30 hover:text-ink"
-        >
-          <ArrowLeft size={16} />
-          {t.actions.back}
-        </button>
-
-        <header className="border-b border-line pb-8">
-          <div className="mb-5 flex flex-wrap items-center gap-3">
-            <span className="inline-flex items-center gap-2 text-sm text-muted">
-              <CalendarDays size={16} />
-              {formatDate(essay.date, language)}
-            </span>
-            <span className="inline-flex items-center gap-2 text-sm text-muted">
-              <FileText size={16} />
-              {t.essays.readingTime(readingStats.minutes)}
-            </span>
-            <CategoryPills categories={essay.categories} language={language} />
-          </div>
-          <h1 className="text-4xl font-semibold leading-tight text-ink sm:text-5xl">
-            {localized.displayTitle}
-          </h1>
-          {localized.displayExcerpt && (
-            <p className="mt-5 text-lg leading-8 text-muted">
-              {localized.displayExcerpt}
-            </p>
-          )}
-          <div className="mt-6">
-            <Likes articleId={essay.id} language={language} />
-          </div>
-        </header>
-
-        <div
-          className="prose prose-editorial prose-slate mt-10 max-w-none prose-headings:text-ink prose-a:text-accent prose-strong:text-ink"
-          dangerouslySetInnerHTML={{ __html: preparedContent.html }}
-        />
-
-        <Comments articleId={essay.id} language={language} />
-      </article>
-
-      <EssayCommandBar
-        progress={readingProgress}
-        language={language}
-        onBack={backToArchive}
+        contentRef={contentRef}
+        outline={content.outline}
         onAsk={() => setChatOpen(true)}
+        large={large}
+        onResize={toggleSize}
       />
-
+      <div className="reader-column">
+        <article className={cx("essay-reading", large && "large-type")}>
+          <header>
+            <div className="reader-meta">
+              <time dateTime={essay.date}>
+                {formatDate(essay.date, language)}
+              </time>
+              <span>{t.essays.readingTime(readingStats.minutes)}</span>
+              <CategoryPills
+                categories={essay.categories}
+                language={language}
+              />
+            </div>
+            {!localized.hasRequestedLanguage && (
+              <p className="text-sm text-muted mb-5">
+                This essay is available in Dutch only.
+              </p>
+            )}
+            <h1 lang={contentLanguage}>
+              <EssayTitle title={displayTitle} />
+            </h1>
+            {showIntro && (
+              <p className="reader-intro" lang={contentLanguage}>
+                {displayExcerpt}
+              </p>
+            )}
+          </header>
+          <div
+            lang={contentLanguage}
+            ref={contentRef}
+            className="prose prose-editorial max-w-none"
+            dangerouslySetInnerHTML={content.markup}
+          />
+        </article>
+        <div className="reader-end">
+          <Likes articleId={essay.id} language={language} />
+          <button className="text-link" onClick={() => setChatOpen(true)}>
+            {language === "nl"
+              ? "Bespreek dit essay met Clarus"
+              : "Discuss with Clarus"}{" "}
+            <ArrowRight size={17} />
+          </button>
+        </div>
+        <Comments articleId={essay.id} language={language} />
+      </div>
       {chatOpen && (
-        <Suspense fallback={null}>
+        <Suspense
+          fallback={
+            <div className="reader-notice" role="status">
+              {language === "nl" ? "Gesprek laden…" : "Loading chat…"}
+            </div>
+          }
+        >
           <ChatPanel
-            essay={clarusEssay}
+            key={language}
+            essay={{ ...essay, title: displayTitle, body: displayBody }}
             language={language}
             onClose={() => setChatOpen(false)}
           />
         </Suspense>
       )}
-    </>
+    </div>
   );
 }
 
 function Likes({ articleId, language }) {
+  const nl = language === "nl";
   const t = copy[language].likes;
   const [user, setUser] = useState(null);
-  const [vote, setVote] = useState(null);
-  const [stats, setStats] = useState({ likes: 0, dislikes: 0 });
+  const [votes, setVotes] = useState(null);
   const [pending, setPending] = useState(false);
-  const [error, setError] = useState("");
+  const [loadError, setLoadError] = useState(false);
+  const [saveError, setSaveError] = useState(false);
+  const [retry, setRetry] = useState(0);
 
   useEffect(() => onAuthStateChanged(getAuth(app), setUser), []);
 
@@ -1919,84 +1414,165 @@ function Likes({ articleId, language }) {
     return onSnapshot(
       col,
       (snap) => {
-        let likes = 0;
-        let dislikes = 0;
-        let userVote = null;
-        snap.docs.forEach((d) => {
-          if (d.data().type === "like") likes += 1;
-          if (d.data().type === "dislike") dislikes += 1;
-          if (user && d.id === user.uid) userVote = d.data().type;
-        });
-        setStats({ likes, dislikes });
-        setVote(userVote);
-        setError("");
+        const counts = { like: 0, dislike: 0, mine: null, uid: user?.uid };
+        for (const item of snap.docs) {
+          const { type } = item.data();
+          if (type !== "like" && type !== "dislike") continue;
+          counts[type]++;
+          if (user?.uid === item.id) counts.mine = type;
+        }
+        setVotes(counts);
+        setLoadError(false);
       },
       (err) => {
         console.error("Like sync failed:", err);
-        setError(t.loadError);
+        setLoadError(true);
       },
     );
-  }, [articleId, t.loadError, user]);
+  }, [articleId, user, retry]);
 
+  const ready = Boolean(user && votes?.uid === user.uid && !loadError);
   const castVote = async (type) => {
-    if (!user || pending) return;
+    if (!ready || pending) return;
     const ref = doc(db, "likes", articleId, "votes", user.uid);
     try {
       setPending(true);
-      setError("");
-      if (vote === type) {
+      setSaveError(false);
+      if (votes.mine === type) {
         await deleteDoc(ref);
       } else {
         await setDoc(ref, { type }, { merge: true });
       }
     } catch (err) {
       console.error("Vote failed:", err);
-      setError(t.saveError);
+      setSaveError(true);
     } finally {
       setPending(false);
     }
   };
 
+  if (loadError) {
+    return (
+      <div className="flex flex-wrap items-center gap-3 text-sm text-muted">
+        <span role="alert">{t.loadError}</span>
+        <button
+          className="text-link min-h-11 underline underline-offset-4"
+          onClick={() => {
+            setLoadError(false);
+            setVotes(null);
+            setRetry((key) => key + 1);
+          }}
+        >
+          {nl ? "Opnieuw proberen" : "Try again"}
+        </button>
+      </div>
+    );
+  }
+
   return (
-    <div className="flex flex-wrap items-center gap-3">
-      <button
-        onClick={() => castVote("like")}
-        className={cx(
-          "inline-flex items-center gap-2 rounded-md border px-3 py-2 text-sm transition disabled:cursor-not-allowed disabled:opacity-50",
-          vote === "like"
-            ? "border-emerald-300/35 bg-emerald-300/12 text-emerald-300"
-            : "border-line bg-wash text-muted hover:border-emerald-300/30",
-        )}
-        disabled={!user || pending}
-        aria-label={t.like}
-        aria-pressed={vote === "like"}
-      >
-        <ThumbsUp size={16} />
-        {stats.likes}
-      </button>
-      <button
-        onClick={() => castVote("dislike")}
-        className={cx(
-          "inline-flex items-center gap-2 rounded-md border px-3 py-2 text-sm transition disabled:cursor-not-allowed disabled:opacity-50",
-          vote === "dislike"
-            ? "border-red-300/35 bg-red-300/12 text-red-300"
-            : "border-line bg-wash text-muted hover:border-red-300/30",
-        )}
-        disabled={!user || pending}
-        aria-label={t.dislike}
-        aria-pressed={vote === "dislike"}
-      >
-        <ThumbsDown size={16} />
-        {stats.dislikes}
-      </button>
-      {error && <span className="text-xs text-amber-200">{error}</span>}
+    <div
+      role="group"
+      aria-label={nl ? "Beoordeel dit essay" : "Rate this essay"}
+      aria-busy={pending || !votes}
+      className="-ml-2 flex flex-wrap items-center gap-2"
+    >
+      {[
+        ["like", nl ? "Vind ik goed" : "Like"],
+        ["dislike", nl ? "Vind ik niet goed" : "Dislike"],
+      ].map(([type, label]) => {
+        const Icon = type === "like" ? ThumbsUp : ThumbsDown;
+        const active = ready && votes.mine === type;
+        const hint = !user
+          ? nl
+            ? "Stemmen is tijdelijk niet beschikbaar"
+            : "Voting is temporarily unavailable"
+          : active
+            ? nl
+              ? "Stem intrekken"
+              : "Remove vote"
+            : label;
+        return (
+          <button
+            key={type}
+            type="button"
+            onClick={() => castVote(type)}
+            className={cx(
+              "inline-flex min-h-11 items-center gap-2 px-2 text-sm tabular-nums transition-colors hover:text-white disabled:opacity-60",
+              active ? "text-ink" : "text-muted",
+            )}
+            disabled={!ready || pending}
+            title={hint}
+            aria-label={votes ? `${label} · ${votes[type]}` : label}
+            aria-pressed={active}
+          >
+            <Icon
+              size={17}
+              strokeWidth={1.6}
+              fill={active ? "currentColor" : "none"}
+            />
+            {votes ? votes[type] : "–"}
+          </button>
+        );
+      })}
+      {saveError && (
+        <span className="ml-2 text-sm text-muted" role="alert">
+          {t.saveError}
+        </span>
+      )}
     </div>
   );
 }
 
+// A blocked storage API shouldn't break submission or its countdown.
+function useSubmissionDelay(key, visible) {
+  const sent = useRef(0);
+  const [seconds, setSeconds] = useState(0);
+  const checkDelay = useCallback(() => {
+    const now = Date.now();
+    const stored = Number(getPreference(key));
+    const last = Math.max(
+      sent.current,
+      stored > 0 && stored <= now ? stored : 0,
+    );
+    const remaining = last
+      ? Math.max(0, Math.ceil((last + 60_000 - now) / 1000))
+      : 0;
+    setSeconds(remaining);
+    return remaining > 0;
+  }, [key]);
+
+  useEffect(() => {
+    if (!visible) return;
+    checkDelay();
+    const sync = (event) => {
+      if (event.key === key) checkDelay();
+    };
+    window.addEventListener("storage", sync);
+    return () => window.removeEventListener("storage", sync);
+  }, [checkDelay, key, visible]);
+
+  useEffect(() => {
+    if (!visible || !seconds) return;
+    const timer = window.setTimeout(checkDelay, 1000);
+    return () => window.clearTimeout(timer);
+  }, [checkDelay, seconds, visible]);
+
+  const markSent = () => {
+    sent.current = Date.now();
+    savePreference(key, String(sent.current));
+  };
+  return { seconds, checkDelay, markSent };
+}
+
+const responseField =
+  "block w-full rounded-none border-b border-[#40403e] bg-transparent py-3 text-base leading-7 text-ink transition-colors placeholder:text-muted focus:border-ink focus:outline-none";
+const responseCount = (length, language) =>
+  `${length.toLocaleString(language)} / ${(5000).toLocaleString(language)}`;
+
 function Comments({ articleId, language }) {
-  const t = copy[language].comments;
-  const [comments, setComments] = useState([]);
+  const nl = language === "nl";
+  const { comments: t, actions } = copy[language];
+  const [comments, setComments] = useState(null);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [text, setText] = useState("");
@@ -2004,6 +1580,11 @@ function Comments({ articleId, language }) {
   const [submitting, setSubmitting] = useState(false);
   const [honeypot, setHoneypot] = useState("");
   const [error, setError] = useState("");
+  const [loadError, setLoadError] = useState(false);
+  const [retry, setRetry] = useState(0);
+  const [posted, setPosted] = useState(false);
+  const toggleButton = useRef(null);
+  const delay = useSubmissionDelay("dgq:lastComment", showForm);
 
   useEffect(() => {
     const qRef = query(
@@ -2014,30 +1595,37 @@ function Comments({ articleId, language }) {
     return onSnapshot(
       qRef,
       (snap) => {
-        setComments(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
-        setError("");
+        setComments(snap.docs.map((d) => ({ ...d.data(), id: d.id })));
+        setLoadError(false);
       },
       (err) => {
         console.error("Comment sync failed:", err);
-        setError(t.loadError);
+        setLoadError(true);
       },
     );
-  }, [articleId, t.loadError]);
+  }, [articleId, retry]);
+
+  useEffect(() => {
+    if (posted) toggleButton.current?.focus({ preventScroll: true });
+  }, [posted]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (submitting || !name.trim() || !text.trim() || honeypot) return;
-
-    const last = Number(localStorage.getItem("dgq:lastComment")) || 0;
-    if (Date.now() - last < 60_000) {
-      setError(t.wait);
+    if (submitting || honeypot) return;
+    if (!name.trim() || !text.trim()) {
+      const field = !name.trim() ? "author" : "response";
+      setError(field);
+      e.currentTarget.elements.namedItem(field)?.focus();
       return;
     }
+    if (delay.checkDelay()) return;
 
     try {
       setSubmitting(true);
       setError("");
-      const emailHash = email ? await sha256(email.trim().toLowerCase()) : null;
+      const emailHash = email.trim()
+        ? await sha256(email.trim().toLowerCase())
+        : null;
       await addDoc(collection(db, "comments"), {
         articleId,
         name: name.trim().slice(0, 120),
@@ -2045,113 +1633,239 @@ function Comments({ articleId, language }) {
         emailHash,
         createdAt: serverTimestamp(),
       });
+      delay.markSent();
       setText("");
       setShowForm(false);
-      localStorage.setItem("dgq:lastComment", String(Date.now()));
+      setPosted(true);
     } catch (err) {
       console.error("Comment save failed:", err);
-      setError(t.saveError);
+      setError("save");
     } finally {
       setSubmitting(false);
     }
   };
 
+  const count = comments?.length;
+  const title =
+    loadError || comments === null
+      ? t.title
+      : count === 0
+        ? nl
+          ? "Nog geen reacties"
+          : "No responses yet"
+        : count === 1
+          ? nl
+            ? "1 reactie"
+            : "1 response"
+          : `${count.toLocaleString(language)} ${nl ? "reacties" : "responses"}`;
+  const errors = {
+    author: nl ? "Vul je naam in." : "Enter your name.",
+    response: nl ? "Schrijf eerst je reactie." : "Write your response first.",
+    save: t.saveError,
+  };
+
   return (
-    <section className="mt-14 border-t border-line pt-8">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h2 className="text-xl font-semibold text-ink">{t.title}</h2>
-          <p className="mt-1 text-sm text-muted">{t.count(comments.length)}</p>
-        </div>
+    <section
+      className="mt-4 border-t border-line pt-7"
+      aria-labelledby="discussion-heading"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 id="discussion-heading" className="text-2xl">
+          {title}
+        </h2>
         <button
-          onClick={() => setShowForm((value) => !value)}
-          className="inline-flex items-center gap-2 rounded-md border border-accent/30 bg-accent/10 px-4 py-2.5 text-sm font-semibold text-accent transition hover:border-accent/30"
+          ref={toggleButton}
+          type="button"
+          onClick={() => {
+            setShowForm(!showForm);
+            setPosted(false);
+            setError("");
+          }}
+          disabled={submitting}
+          aria-expanded={showForm}
+          aria-controls="response-form"
+          className="inline-flex min-h-11 items-center gap-2 text-sm text-ink hover:underline underline-offset-4"
         >
-          {showForm ? <X size={16} /> : <Send size={16} />}
-          {showForm
-            ? copy[language].actions.cancel
-            : copy[language].actions.reply}
+          {showForm ? actions.cancel : actions.reply}
+          {showForm ? (
+            <X size={17} />
+          ) : (
+            <MessageSquare size={16} strokeWidth={1.6} />
+          )}
         </button>
       </div>
-
-      {showForm && (
-        <form
-          onSubmit={handleSubmit}
-          className="mt-6 space-y-4 rounded-lg border border-line bg-surface p-5"
+      {posted && (
+        <p
+          role="status"
+          className="mt-3 flex items-center gap-2 text-sm text-ink"
         >
-          <div className="grid gap-4 sm:grid-cols-2">
-            <input
-              type="text"
-              placeholder={t.name}
-              className="field"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              required
-              maxLength={120}
-            />
-            <input
-              type="email"
-              placeholder={t.email}
-              className="field"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-            />
-            <input
-              type="text"
-              className="hidden"
-              tabIndex={-1}
-              autoComplete="off"
-              value={honeypot}
-              onChange={(e) => setHoneypot(e.target.value)}
-            />
-          </div>
-          <textarea
-            placeholder={t.body}
-            className="field min-h-32 resize-y"
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            required
-            maxLength={5000}
-          />
-          <button
-            className="inline-flex items-center gap-2 rounded-md bg-accent px-4 py-2.5 text-sm font-semibold text-paper transition hover:bg-ink disabled:opacity-60"
-            disabled={submitting}
-            aria-busy={submitting}
-          >
-            <Send size={16} />
-            {submitting
-              ? copy[language].actions.sending
-              : copy[language].actions.send}
-          </button>
-        </form>
-      )}
-
-      {error && (
-        <p className="mt-4 rounded-md border border-amber-300/20 bg-amber-300/10 px-3 py-2 text-sm text-amber-200">
-          {error}
+          <Check size={16} />{" "}
+          {nl ? "Je reactie is geplaatst." : "Your response has been posted."}
         </p>
       )}
 
-      {comments.length > 0 && (
-        <div className="mt-6 space-y-3">
+      <form
+        id="response-form"
+        hidden={!showForm}
+        onSubmit={handleSubmit}
+        className="mt-7 space-y-6 pb-3"
+        aria-busy={submitting}
+      >
+        <div className="grid gap-6 sm:grid-cols-2">
+          <label className="text-sm text-muted">
+            {t.name}
+            <input
+              name="author"
+              type="text"
+              autoComplete="name"
+              className={responseField}
+              value={name}
+              onChange={(e) => {
+                setName(e.target.value);
+                setError("");
+              }}
+              readOnly={submitting}
+              aria-invalid={error === "author"}
+              aria-describedby={
+                error === "author" ? "comment-error" : undefined
+              }
+              required
+              maxLength={120}
+            />
+          </label>
+          <label className="text-sm text-muted">
+            {nl ? "E-mailadres (optioneel)" : "Email address (optional)"}
+            <input
+              name="email"
+              autoComplete="email"
+              type="email"
+              className={responseField}
+              value={email}
+              onChange={(e) => {
+                setEmail(e.target.value);
+                setError("");
+              }}
+              readOnly={submitting}
+            />
+          </label>
+          <input
+            type="text"
+            className="hidden"
+            tabIndex={-1}
+            autoComplete="off"
+            value={honeypot}
+            onChange={(e) => setHoneypot(e.target.value)}
+          />
+        </div>
+        <div>
+          <label htmlFor="comment-body" className="text-sm text-muted">
+            {t.body}
+          </label>
+          <textarea
+            id="comment-body"
+            name="response"
+            className={cx(responseField, "min-h-32 resize-y")}
+            value={text}
+            onChange={(e) => {
+              setText(e.target.value);
+              setError("");
+            }}
+            readOnly={submitting}
+            required
+            maxLength={5000}
+            aria-invalid={error === "response"}
+            aria-describedby={
+              error === "response" ? "comment-error" : "comment-visibility"
+            }
+          />
+          <div className="mt-3 flex justify-between gap-4 text-xs leading-5 text-muted">
+            <p id="comment-visibility">
+              {nl
+                ? "Je naam en reactie zijn openbaar. Je e-mailadres blijft privé."
+                : "Your name and response are public. Your email stays private."}
+            </p>
+            <span className="shrink-0 tabular-nums">
+              {responseCount(text.length, language)}
+            </span>
+          </div>
+        </div>
+        {error && (
+          <p id="comment-error" role="alert" className="text-sm text-ink">
+            {errors[error]}
+          </p>
+        )}
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <button
+            type="submit"
+            className="button-primary disabled:opacity-60"
+            disabled={submitting || delay.seconds > 0}
+          >
+            {submitting
+              ? actions.sending
+              : nl
+                ? "Reactie plaatsen"
+                : "Post response"}
+            <Send size={16} strokeWidth={1.6} />
+          </button>
+          {delay.seconds > 0 && (
+            <p className="text-sm tabular-nums text-muted">
+              {nl
+                ? `Opnieuw reageren over ${delay.seconds} s`
+                : `Respond again in ${delay.seconds} s`}
+            </p>
+          )}
+        </div>
+      </form>
+
+      {loadError ? (
+        <div className="mt-4 flex flex-wrap items-center gap-4 text-sm text-muted">
+          <p role="alert">{t.loadError}</p>
+          <button
+            className="text-link min-h-11 underline underline-offset-4"
+            onClick={() => {
+              setLoadError(false);
+              setRetry((key) => key + 1);
+            }}
+          >
+            {nl ? "Opnieuw proberen" : "Try again"}
+          </button>
+        </div>
+      ) : (
+        !comments && (
+          <p role="status" className="mt-4 text-sm text-muted">
+            {nl ? "Reacties laden…" : "Loading responses…"}
+          </p>
+        )
+      )}
+
+      {count > 0 && (
+        <ol className="mt-6 [overflow-wrap:anywhere]">
           {comments.map((comment) => (
-            <div
-              key={comment.id}
-              className="rounded-lg border border-line bg-wash p-4"
-            >
-              <p className="font-semibold text-ink">{comment.name}</p>
-              <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-muted">
+            <li key={comment.id} className="border-t border-line py-6">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <p className="font-semibold text-ink">
+                  {comment.name || (nl ? "Anoniem" : "Anonymous")}
+                </p>
+                <span className="text-xs text-muted">
+                  {formatStoredDate(comment.createdAt, language)}
+                </span>
+              </div>
+              <p
+                className="mt-3 whitespace-pre-wrap text-[15px] leading-7 text-[#c8c8c5]"
+                dir="auto"
+              >
                 {comment.text}
               </p>
-            </div>
+            </li>
           ))}
-        </div>
+        </ol>
       )}
     </section>
   );
 }
 
 function FeedbackPage({ language }) {
+  const nl = language === "nl";
   const t = copy[language].feedback;
   usePageMeta(language, {
     title: t.title,
@@ -2162,21 +1876,24 @@ function FeedbackPage({ language }) {
   const [submitting, setSubmitting] = useState(false);
   const [done, setDone] = useState(false);
   const [error, setError] = useState("");
+  const delay = useSubmissionDelay("dgq:lastFeedback", !done);
+  const result = useRef(null);
+  const field = useRef(null);
+
+  useEffect(() => {
+    if (done) result.current?.focus();
+  }, [done]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (honeypot || submitting) return;
     const value = text.trim();
     if (!value) {
-      setError(t.required);
+      setError("required");
+      field.current?.focus();
       return;
     }
-    if (honeypot || submitting) return;
-
-    const last = Number(localStorage.getItem("dgq:lastFeedback")) || 0;
-    if (Date.now() - last < 60_000) {
-      setError(t.wait);
-      return;
-    }
+    if (delay.checkDelay()) return;
 
     try {
       setSubmitting(true);
@@ -2188,65 +1905,107 @@ function FeedbackPage({ language }) {
         createdAt: serverTimestamp(),
         status: "new",
       });
-      localStorage.setItem("dgq:lastFeedback", String(Date.now()));
+      delay.markSent();
       setText("");
       setDone(true);
     } catch (err) {
       console.error("Feedback save failed:", err);
-      setError(t.saveError);
+      setError("saveError");
     } finally {
       setSubmitting(false);
     }
   };
 
   return (
-    <section className="info-page mx-auto max-w-3xl px-4 py-14 sm:px-6">
-      <p className="text-sm font-medium text-accent">{t.eyebrow}</p>
-      <h1 className="mt-2 text-4xl font-semibold text-ink">{t.title}</h1>
-      <p className="mt-5 max-w-2xl text-base leading-7 text-muted">{t.intro}</p>
-
+    <section className="info-page mx-auto max-w-3xl px-5 pb-24 pt-12 sm:px-8 sm:pt-20">
+      <h1>{t.title}</h1>
       {done ? (
-        <div className="mt-8">
-          <EmptyState title={t.thanksTitle} body={t.thanksBody} />
+        <div
+          className="mt-10 border-t border-line pt-8"
+          role="status"
+          ref={result}
+          tabIndex={-1}
+        >
+          <h2 className="flex items-center gap-3 text-2xl">
+            <Check size={23} strokeWidth={1.5} /> {t.thanksTitle}
+          </h2>
+          <p className="mt-3 text-muted">{t.thanksBody}</p>
+          <Link to="/essays" className="text-link mt-6 min-h-11">
+            {copy[language].actions.readEssays} <ArrowRight size={17} />
+          </Link>
         </div>
       ) : (
-        <form
-          onSubmit={handleSubmit}
-          className="mt-8 space-y-4 rounded-md border border-line bg-surface p-5"
-        >
-          <label className="block space-y-2">
-            <span className="text-sm font-medium text-muted">{t.label}</span>
-            <textarea
-              className="field min-h-48 resize-y"
-              value={text}
-              onChange={(e) => setText(e.target.value)}
-              placeholder={t.placeholder}
-              maxLength={5000}
-              required
-            />
-          </label>
-          <input
-            type="text"
-            className="hidden"
-            tabIndex={-1}
-            autoComplete="off"
-            value={honeypot}
-            onChange={(e) => setHoneypot(e.target.value)}
-          />
-          {error && (
-            <p className="rounded-md border border-amber-300/20 bg-amber-300/10 px-3 py-2 text-sm text-amber-200">
-              {error}
-            </p>
-          )}
-          <button
-            className="inline-flex items-center gap-2 rounded-md bg-accent px-4 py-2.5 text-sm font-semibold text-paper transition hover:bg-ink disabled:opacity-60"
-            disabled={submitting}
+        <>
+          <p className="mt-5 max-w-xl text-base leading-7 text-muted">
+            {nl
+              ? "Een fout gevonden of een suggestie voor de site? Je hebt geen naam of e-mailadres nodig. Alleen de redactie kan je bericht lezen."
+              : "Spotted a mistake or have a suggestion? No name or email is needed. Only the editors can read your message."}
+          </p>
+          <form
+            onSubmit={handleSubmit}
+            className="mt-10 border-t border-line pt-6"
             aria-busy={submitting}
           >
-            <Send size={16} />
-            {submitting ? t.sending : t.submit}
-          </button>
-        </form>
+            <div className="flex items-baseline justify-between gap-4">
+              <label htmlFor="feedback-message" className="text-sm font-medium">
+                {nl ? "Je bericht" : "Your message"}
+              </label>
+              <span className="text-xs tabular-nums text-muted">
+                {responseCount(text.length, language)}
+              </span>
+            </div>
+            <textarea
+              id="feedback-message"
+              ref={field}
+              className={cx(responseField, "mt-2 min-h-52 resize-y text-lg")}
+              value={text}
+              onChange={(e) => {
+                setText(e.target.value);
+                setError("");
+              }}
+              placeholder={nl ? "Wat kan er beter?" : "What could be improved?"}
+              maxLength={5000}
+              readOnly={submitting}
+              aria-invalid={error === "required"}
+              aria-describedby={error ? "feedback-error" : undefined}
+              required
+            />
+            <input
+              type="text"
+              className="hidden"
+              tabIndex={-1}
+              autoComplete="off"
+              value={honeypot}
+              onChange={(e) => setHoneypot(e.target.value)}
+            />
+            {error && (
+              <p
+                id="feedback-error"
+                role="alert"
+                className="mt-4 text-sm text-ink"
+              >
+                {t[error]}
+              </p>
+            )}
+            <div className="mt-6 flex flex-wrap items-center justify-between gap-4">
+              <button
+                type="submit"
+                className="button-primary disabled:opacity-60"
+                disabled={submitting || delay.seconds > 0}
+              >
+                {submitting ? t.sending : t.submit}
+                <ArrowRight size={17} />
+              </button>
+              {delay.seconds > 0 && (
+                <p className="text-sm tabular-nums text-muted">
+                  {nl
+                    ? `Opnieuw versturen over ${delay.seconds} s`
+                    : `Send again in ${delay.seconds} s`}
+                </p>
+              )}
+            </div>
+          </form>
+        </>
       )}
     </section>
   );
@@ -2256,6 +2015,7 @@ function ClarusPage({ language }) {
   const t = copy[language];
   const location = useLocation();
   const { essays, loading, error } = useEssays(language);
+  const workspace = useRef(null);
   const [starterQuestion, setStarterQuestion] = useState("");
   const [starterQuestionKey, setStarterQuestionKey] = useState(0);
   const urlPrompt = useMemo(
@@ -2286,51 +2046,27 @@ function ClarusPage({ language }) {
     description: t.clarus.intro,
   });
 
-  const applyStarterQuestion = useCallback((prompt) => {
+  const applyStarterQuestion = (prompt) => {
     setStarterQuestion(prompt);
     setStarterQuestionKey((current) => current + 1);
-  }, []);
-
-  useEffect(() => {
-    if (!urlPrompt || loading || !corpus.length) return;
-    applyStarterQuestion(urlPrompt);
-  }, [applyStarterQuestion, corpus.length, loading, urlPrompt]);
+    if (window.matchMedia("(max-width: 767px)").matches) {
+      workspace.current?.scrollIntoView({ block: "start" });
+    }
+  };
 
   const nl = language === "nl";
   return (
     <section className="clarus-page page-width">
       <div className="clarus-sidebar">
-        <p className="eyebrow">
-          Clarus ·{" "}
-          {nl
-            ? "Je gesprekspartner bij het archief"
-            : "Your companion to the archive"}
-        </p>
         <h1>
-          {nl ? (
-            <>
-              Denk een
-              <br />
-              <em>stap verder.</em>
-            </>
-          ) : (
-            <>
-              Take a thought
-              <br />
-              <em>further.</em>
-            </>
-          )}
+          {nl ? "In gesprek met " : "A conversation with "}
+          <em>Clarus</em>
         </h1>
         <p className="clarus-intro">
           {nl
-            ? "Een vraag hoeft nog niet af te zijn. Onderzoek een gedachte, vind een essay of bekijk een argument van een andere kant."
-            : "A question need not be fully formed. Explore a thought, find an essay or look at an argument from another angle."}
+            ? "Welke tekst past bij je vraag? Clarus zoekt mee in het archief en helpt je de argumenten te onderzoeken."
+            : "Which essay speaks to your question? Clarus searches the archive and helps you examine the arguments."}
         </p>
-        {error && !loading && (
-          <p className="mt-5 text-sm text-amber-200" role="status">
-            {error}
-          </p>
-        )}
         {!!corpus.length && (
           <div className="clarus-starters">
             <h2>
@@ -2350,30 +2086,32 @@ function ClarusPage({ language }) {
             ))}
           </div>
         )}
-        <details className="clarus-archive">
-          <summary>
-            {nl
-              ? "Het archief achter het gesprek"
-              : "The archive behind the conversation"}
-            <span>{corpus.length}</span>
-          </summary>
-          <div>
-            {corpus.map((essay) => (
-              <Link key={essay.id} to={essay.path}>
-                {essay.title}
-                <ArrowRight size={14} />
-              </Link>
-            ))}
-          </div>
-        </details>
+        {!!corpus.length && (
+          <details className="clarus-archive">
+            <summary>
+              {nl
+                ? "Het archief achter het gesprek"
+                : "The archive behind the conversation"}
+              <span>{corpus.length}</span>
+            </summary>
+            <div>
+              {corpus.map((essay) => (
+                <Link key={essay.id} to={essay.path}>
+                  {essay.title}
+                  <ArrowRight size={14} />
+                </Link>
+              ))}
+            </div>
+          </details>
+        )}
         <p className="clarus-footnote">
           {nl
-            ? "Clarus denkt mee vanuit de gepubliceerde essays. Gesprekken worden opgeslagen om de antwoorden te verbeteren."
-            : "Clarus draws on the published essays. Conversations are logged to improve its responses."}{" "}
+            ? "Clarus is een AI en kan zich vergissen."
+            : "Clarus uses AI and can make mistakes."}{" "}
           <Link to="/privacy">{nl ? "Meer hierover" : "Learn more"}</Link>
         </p>
       </div>
-      <div className="clarus-workspace">
+      <div className="clarus-workspace" ref={workspace}>
         {loading ? (
           <div className="chat-loading" role="status">
             <span className="eyebrow">Clarus</span>
@@ -2381,7 +2119,7 @@ function ClarusPage({ language }) {
             <div className="mt-8 h-20 animate-pulse bg-wash" />
           </div>
         ) : error ? (
-          <EmptyState title={t.firebase.loadTitle} body={error} />
+          <ArchiveError language={language} error={error} />
         ) : corpus.length > 0 ? (
           <Suspense
             fallback={
@@ -2395,7 +2133,7 @@ function ClarusPage({ language }) {
               essay={corpusEssay}
               essayCorpus={corpus}
               contextType="corpus"
-              initialInput={starterQuestion}
+              initialInput={starterQuestion || urlPrompt}
               initialInputKey={starterQuestionKey}
               language={language}
             />
@@ -2415,1372 +2153,51 @@ function ClarusPage({ language }) {
   );
 }
 
-function AdminLogin({ language, onLogin }) {
-  const t = copy[language].admin;
+function InfoPage({ language, page }) {
+  const t = copy[language];
+  const title = t.pages[page + "Title"];
+  const paragraphs = t.pages[page];
+  const roadmap = page === "roadmap";
   usePageMeta(language, {
-    title: t.loginTitle,
-    description: t.loginBody,
+    title,
+    description: roadmap ? t.pages.laterItems[0] : paragraphs[0],
   });
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [err, setErr] = useState("");
-  const [loading, setLoading] = useState(false);
-
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-    setErr("");
-    try {
-      setLoading(true);
-      await signInWithEmailAndPassword(getAuth(app), email, password);
-      onLogin();
-    } catch (error) {
-      console.error("Admin login failed:", error);
-      setErr(t.loginError);
-    } finally {
-      setLoading(false);
-    }
-  };
-
   return (
-    <section className="mx-auto flex min-h-[70vh] max-w-md items-center px-4 py-12">
-      <form
-        onSubmit={handleSubmit}
-        className="w-full rounded-lg border border-line bg-surface p-6 shadow-none"
-      >
-        <div className="mb-6 flex items-center gap-3">
-          <span className="grid h-10 w-10 place-items-center rounded-md bg-accent/10 text-accent">
-            <Lock size={18} />
-          </span>
-          <div>
-            <h1 className="text-xl font-semibold text-ink">{t.loginTitle}</h1>
-            <p className="text-sm text-muted">{t.loginBody}</p>
-          </div>
-        </div>
-        <div className="space-y-3">
-          <input
-            className="field"
-            type="email"
-            placeholder={t.email}
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            autoComplete="email"
-          />
-          <input
-            className="field"
-            type="password"
-            placeholder={t.password}
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            autoComplete="current-password"
-          />
-        </div>
-        {err && <p className="mt-3 text-sm text-red-300">{err}</p>}
-        <button
-          className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-md bg-accent px-4 py-3 text-sm font-semibold text-paper transition hover:bg-ink disabled:opacity-60"
-          disabled={loading}
-        >
-          <ShieldCheck size={17} />
-          {loading ? t.loginBusy : t.login}
-        </button>
-      </form>
-    </section>
-  );
-}
-
-const formatStoredDate = (value, language) => {
-  if (!value) return "";
-  const date =
-    typeof value.toDate === "function" ? value.toDate() : new Date(value);
-  if (Number.isNaN(date.getTime())) return "";
-  return new Intl.DateTimeFormat(language === "en" ? "en-GB" : "nl-NL", {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(date);
-};
-
-const getStoredDate = (value) => {
-  if (!value) return null;
-  const date =
-    typeof value.toDate === "function" ? value.toDate() : new Date(value);
-  return Number.isNaN(date.getTime()) ? null : date;
-};
-
-const formatLogDay = (value, language) => {
-  const date = getStoredDate(value);
-  if (!date) return language === "en" ? "Unknown date" : "Onbekende datum";
-  return new Intl.DateTimeFormat(language === "en" ? "en-GB" : "nl-NL", {
-    weekday: "short",
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-  }).format(date);
-};
-
-const cleanStorageName = (value = "image") =>
-  value
-    .toLowerCase()
-    .replace(/[^a-z0-9.]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 120) || "image";
-
-function AdminFeedbackInbox({ language }) {
-  const t = copy[language];
-  const [items, setItems] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-
-  useEffect(() => {
-    const qRef = query(
-      collection(db, "feedback"),
-      orderBy("createdAt", "desc"),
-    );
-    return onSnapshot(
-      qRef,
-      (snap) => {
-        setItems(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
-        setLoading(false);
-        setError("");
-      },
-      (err) => {
-        console.error("Feedback inbox sync failed:", err);
-        setLoading(false);
-        setError(t.feedback.loadError);
-      },
-    );
-  }, [t.feedback.loadError]);
-
-  const removeFeedback = async (id) => {
-    try {
-      setError("");
-      await deleteDoc(doc(db, "feedback", id));
-    } catch (err) {
-      console.error("Feedback delete failed:", err);
-      setError(t.admin.feedbackDeleteError);
-    }
-  };
-
-  return (
-    <section className="rounded-lg border border-line bg-surface p-4">
-      <div className="mb-4 flex items-center gap-3">
-        <MessageSquare className="text-accent" size={18} />
-        <div>
-          <h2 className="text-lg font-semibold text-ink">
-            {t.feedback.inboxTitle}
-          </h2>
-          <p className="text-sm text-muted">
-            {items.length} {t.nav.feedback.toLowerCase()}
-          </p>
-        </div>
-      </div>
-      {error && (
-        <p className="mb-3 rounded-md border border-red-300/20 bg-red-300/10 px-3 py-2 text-sm text-red-300">
-          {error}
-        </p>
+    <section
+      className={cx(
+        "info-page page-width py-14",
+        roadmap ? "max-w-5xl" : "max-w-[690px]",
       )}
-      {loading && <p className="text-sm text-muted">{t.firebase.loading}</p>}
-      {!loading && items.length === 0 && (
-        <p className="text-sm text-muted">{t.feedback.emptyInbox}</p>
-      )}
-      <div className="space-y-3">
-        {items.map((item) => (
-          <article
-            key={item.id}
-            className="rounded-md border border-line bg-wash p-4"
-          >
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
-              <span>{formatStoredDate(item.createdAt, language)}</span>
-              <span className="rounded border border-line px-2 py-1 uppercase tracking-[0.14em]">
-                {item.language || "nl"}
-              </span>
-            </div>
-            <p className="whitespace-pre-wrap text-sm leading-6 text-ink">
-              {item.text}
-            </p>
-            <button
-              type="button"
-              onClick={() => removeFeedback(item.id)}
-              className="mt-4 inline-flex items-center gap-1.5 rounded-md border border-line px-2.5 py-1.5 text-xs text-red-300 hover:border-red-300/35"
-            >
-              <Trash2 size={13} />
-              {t.actions.deleteFeedback}
-            </button>
-          </article>
-        ))}
-      </div>
-    </section>
-  );
-}
-
-function AdminCommentsPanel({ language }) {
-  const t = copy[language];
-  const [comments, setComments] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-
-  useEffect(() => {
-    const qRef = query(
-      collection(db, "comments"),
-      orderBy("createdAt", "desc"),
-    );
-    return onSnapshot(
-      qRef,
-      (snap) => {
-        setComments(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
-        setLoading(false);
-        setError("");
-      },
-      (err) => {
-        console.error("Admin comments sync failed:", err);
-        setLoading(false);
-        setError(t.admin.commentsLoadError);
-      },
-    );
-  }, [t.admin.commentsLoadError]);
-
-  const removeComment = async (id) => {
-    try {
-      setError("");
-      await deleteDoc(doc(db, "comments", id));
-    } catch (err) {
-      console.error("Comment delete failed:", err);
-      setError(t.admin.commentsDeleteError);
-    }
-  };
-
-  return (
-    <section className="rounded-lg border border-line bg-surface p-4">
-      <div className="mb-4 flex items-center gap-3">
-        <MessageSquare className="text-accent" size={18} />
-        <div>
-          <h2 className="text-lg font-semibold text-ink">
-            {t.admin.commentsTitle}
-          </h2>
-          <p className="text-sm text-muted">
-            {comments.length} {t.comments.title.toLowerCase()}
-          </p>
-        </div>
-      </div>
-      {error && (
-        <p className="mb-3 rounded-md border border-red-300/20 bg-red-300/10 px-3 py-2 text-sm text-red-300">
-          {error}
-        </p>
-      )}
-      {loading && <p className="text-sm text-muted">{t.firebase.loading}</p>}
-      {!loading && comments.length === 0 && (
-        <p className="text-sm text-muted">{t.admin.commentsEmpty}</p>
-      )}
-      <div className="space-y-3">
-        {comments.map((comment) => (
-          <article
-            key={comment.id}
-            className="rounded-md border border-line bg-wash p-4"
-          >
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
-              <span>{comment.articleId}</span>
-              <span>{formatStoredDate(comment.createdAt, language)}</span>
-            </div>
-            <p className="font-semibold text-ink">
-              {comment.name || "Anoniem"}
-            </p>
-            <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-ink">
-              {comment.text}
-            </p>
-            <button
-              type="button"
-              onClick={() => removeComment(comment.id)}
-              className="mt-4 inline-flex items-center gap-1.5 rounded-md border border-line px-2.5 py-1.5 text-xs text-red-300 hover:border-red-300/35"
-            >
-              <Trash2 size={13} />
-              {t.actions.deleteComment}
-            </button>
-          </article>
-        ))}
-      </div>
-    </section>
-  );
-}
-
-function AdminClarusLogsPanel({ language }) {
-  const t = copy[language];
-  const [logs, setLogs] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-  const [reloadKey, setReloadKey] = useState(0);
-  const [search, setSearch] = useState("");
-  const [statusFilter, setStatusFilter] = useState("all");
-  const [contextFilter, setContextFilter] = useState("all");
-  const [expandedId, setExpandedId] = useState("");
-
-  useEffect(() => {
-    let cancelled = false;
-
-    const loadLogs = async () => {
-      const backendUrl = import.meta.env.VITE_BACKEND_URL;
-      if (!backendUrl) {
-        setError(t.admin.clarusLogsBackendMissing);
-        setLoading(false);
-        return;
-      }
-
-      try {
-        setLoading(true);
-        setError("");
-        const currentUser = getAuth(app).currentUser;
-        const token = await currentUser?.getIdToken(true);
-        if (!token) throw new Error(t.admin.clarusLogsAuthError);
-
-        const res = await fetch(`${backendUrl}/admin/clarus/logs?limit=80`, {
-          headers: { Authorization: `Bearer ${token}` },
-        });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok)
-          throw new Error(data?.error || t.admin.clarusLogsLoadError);
-        if (!cancelled) {
-          const entries = Array.isArray(data.logs) ? data.logs : [];
-          setLogs(entries);
-          setExpandedId(entries[0]?.id || "");
-        }
-      } catch (err) {
-        console.error("Clarus logs load failed:", err);
-        if (!cancelled)
-          setError(
-            err instanceof Error ? err.message : t.admin.clarusLogsLoadError,
-          );
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    };
-
-    loadLogs();
-    return () => {
-      cancelled = true;
-    };
-  }, [
-    reloadKey,
-    t.admin.clarusLogsAuthError,
-    t.admin.clarusLogsBackendMissing,
-    t.admin.clarusLogsLoadError,
-  ]);
-
-  const logStats = useMemo(
-    () => ({
-      total: logs.length,
-      completed: logs.filter((entry) => entry.status === "completed").length,
-      refused: logs.filter((entry) =>
-        String(entry.status || "").includes("refused"),
-      ).length,
-      errors: logs.filter((entry) => entry.error || entry.status === "error")
-        .length,
-    }),
-    [logs],
-  );
-
-  const contextOptions = useMemo(() => {
-    const contexts = Array.from(
-      new Set(logs.map((entry) => entry.contextType || "essay")),
-    );
-    return ["all", ...contexts.sort()];
-  }, [logs]);
-
-  const filteredLogs = useMemo(() => {
-    const needle = search.trim().toLowerCase();
-    return logs.filter((entry) => {
-      const status = entry.status || (entry.error ? "error" : "completed");
-      const statusMatch =
-        statusFilter === "all" ||
-        (statusFilter === "error" && (entry.error || status === "error")) ||
-        (statusFilter === "refused" && String(status).includes("refused")) ||
-        status === statusFilter;
-      const contextMatch =
-        contextFilter === "all" ||
-        (entry.contextType || "essay") === contextFilter;
-      const haystack = [
-        entry.question,
-        entry.answer,
-        entry.error,
-        entry.essayTitle,
-        entry.essayId,
-        entry.model,
-        entry.contextType,
-        entry.status,
-      ]
-        .filter(Boolean)
-        .join(" ")
-        .toLowerCase();
-      return (
-        statusMatch && contextMatch && (!needle || haystack.includes(needle))
-      );
-    });
-  }, [contextFilter, logs, search, statusFilter]);
-
-  const groupedLogs = useMemo(() => {
-    const groups = new Map();
-    for (const entry of filteredLogs) {
-      const key = formatLogDay(entry.timestamp, language);
-      groups.set(key, [...(groups.get(key) || []), entry]);
-    }
-    return Array.from(groups.entries());
-  }, [filteredLogs, language]);
-
-  const statusOptions = [
-    ["all", t.admin.clarusStatusAll],
-    ["completed", t.admin.clarusCompleted],
-    ["refused", t.admin.clarusRefused],
-    ["error", t.admin.clarusErrored],
-    ["started", t.admin.clarusStarted],
-  ];
-
-  return (
-    <section className="rounded-lg border border-line bg-surface p-4 xl:col-span-3">
-      <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <ShieldCheck className="text-accent" size={18} />
-          <div>
-            <h2 className="text-lg font-semibold text-ink">
-              {t.admin.clarusLogsTitle}
-            </h2>
-            <p className="text-sm text-muted">{t.admin.clarusLogsSubtitle}</p>
-          </div>
-        </div>
-        <button
-          type="button"
-          onClick={() => setReloadKey((value) => value + 1)}
-          className="grid h-9 w-9 place-items-center rounded-md border border-line bg-wash text-muted transition hover:border-accent/30 hover:text-ink"
-          aria-label={t.actions.refresh}
-          title={t.actions.refresh}
-          disabled={loading}
-        >
-          <RefreshCcw size={15} />
-        </button>
-      </div>
-
-      <div className="mb-4 grid gap-3 md:grid-cols-4">
-        <AdminStat label={t.admin.total} value={logStats.total} />
-        <AdminStat
-          label={t.admin.clarusCompleted}
-          value={logStats.completed}
-          tone="green"
-        />
-        <AdminStat
-          label={t.admin.clarusRefused}
-          value={logStats.refused}
-          tone="amber"
-        />
-        <AdminStat
-          label={t.admin.clarusErrored}
-          value={logStats.errors}
-          tone="red"
-        />
-      </div>
-
-      <div className="mb-4 grid gap-3 lg:grid-cols-[minmax(0,1fr)_220px_220px]">
-        <label className="relative block">
-          <Search
-            className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted"
-            size={17}
-          />
-          <input
-            className="field pl-10"
-            placeholder={t.admin.clarusSearch}
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-          />
-        </label>
-        <select
-          className="field"
-          value={statusFilter}
-          onChange={(event) => setStatusFilter(event.target.value)}
-        >
-          {statusOptions.map(([value, label]) => (
-            <option key={value} value={value}>
-              {label}
-            </option>
+    >
+      <h1>{title}</h1>
+      {roadmap ? (
+        <div className="roadmap">
+          {["now", "later"].map((section) => (
+            <section key={section}>
+              <h2>{t.pages[section]}</h2>
+              <ul>
+                {t.pages[section + "Items"].map((item) => (
+                  <li key={item}>{item}</li>
+                ))}
+              </ul>
+            </section>
           ))}
-        </select>
-        <select
-          className="field"
-          value={contextFilter}
-          onChange={(event) => setContextFilter(event.target.value)}
-        >
-          <option value="all">{t.admin.clarusContextAll}</option>
-          {contextOptions
-            .filter((value) => value !== "all")
-            .map((value) => (
-              <option key={value} value={value}>
-                {value}
-              </option>
-            ))}
-        </select>
-      </div>
-
-      {error && (
-        <p className="mb-3 rounded-md border border-red-300/20 bg-red-300/10 px-3 py-2 text-sm text-red-300">
-          {error}
-        </p>
-      )}
-      {loading && <p className="text-sm text-muted">{t.firebase.loading}</p>}
-      {!loading && logs.length === 0 && !error && (
-        <p className="text-sm text-muted">{t.admin.clarusLogsEmpty}</p>
-      )}
-      {!loading && logs.length > 0 && filteredLogs.length === 0 && (
-        <p className="rounded-md border border-line bg-wash p-4 text-sm text-muted">
-          {t.admin.clarusNoMatches}
-        </p>
-      )}
-      <div className="space-y-4">
-        {groupedLogs.map(([day, entries]) => (
-          <section
-            key={day}
-            className="rounded-md border border-line bg-wash p-3"
-          >
-            <div className="mb-3 flex items-center justify-between gap-3">
-              <h3 className="text-sm font-semibold text-ink">{day}</h3>
-              <span className="rounded border border-line px-2 py-1 text-xs text-muted">
-                {entries.length}
-              </span>
-            </div>
-            <div className="space-y-2">
-              {entries.map((entry) => {
-                const open = expandedId === entry.id;
-                const status =
-                  entry.status || (entry.error ? "error" : "completed");
-                const statusTone =
-                  entry.error || status === "error"
-                    ? "border-red-300/25 bg-red-300/10 text-red-300"
-                    : String(status).includes("refused")
-                      ? "border-amber-300/25 bg-amber-300/10 text-amber-200"
-                      : "border-emerald-300/25 bg-emerald-300/10 text-emerald-300";
-
-                return (
-                  <article
-                    key={entry.id}
-                    className="rounded-md border border-line bg-surface"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => setExpandedId(open ? "" : entry.id)}
-                      className="flex w-full items-start gap-3 p-3 text-left"
-                    >
-                      <span className="mt-0.5 text-muted">
-                        {open ? (
-                          <ChevronDown size={16} />
-                        ) : (
-                          <ChevronRight size={16} />
-                        )}
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <div className="mb-2 flex flex-wrap items-center gap-2 text-xs">
-                          <span
-                            className={cx(
-                              "rounded border px-2 py-1",
-                              statusTone,
-                            )}
-                          >
-                            {status}
-                          </span>
-                          <span className="rounded border border-line px-2 py-1 text-muted">
-                            {entry.contextType || "essay"}
-                          </span>
-                          <span className="text-muted">
-                            {formatStoredDate(entry.timestamp, language)}
-                          </span>
-                          <span className="text-muted">
-                            {entry.model || "model unknown"}
-                          </span>
-                        </div>
-                        <p className="line-clamp-2 text-sm font-medium leading-6 text-ink">
-                          {entry.question || t.admin.clarusQuestion}
-                        </p>
-                        {(entry.essayTitle || entry.essayId) && (
-                          <p className="mt-1 truncate text-xs text-accent">
-                            {entry.essayTitle || entry.essayId}
-                          </p>
-                        )}
-                      </div>
-                    </button>
-
-                    {open && (
-                      <div className="border-t border-line p-4">
-                        <div className="grid gap-4 lg:grid-cols-2">
-                          <div>
-                            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-muted">
-                              {t.admin.clarusQuestion}
-                            </p>
-                            <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-ink">
-                              {entry.question}
-                            </p>
-                          </div>
-                          <div>
-                            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-muted">
-                              {entry.error
-                                ? t.admin.clarusError
-                                : t.admin.clarusAnswer}
-                            </p>
-                            <p
-                              className={
-                                entry.error
-                                  ? "mt-2 whitespace-pre-wrap text-sm leading-6 text-red-300"
-                                  : "mt-2 whitespace-pre-wrap text-sm leading-6 text-muted"
-                              }
-                            >
-                              {entry.error || entry.answer || ""}
-                            </p>
-                          </div>
-                        </div>
-                        <div className="mt-4 flex flex-wrap gap-2 text-xs text-muted">
-                          <span className="rounded border border-line px-2 py-1">
-                            id: {entry.id}
-                          </span>
-                          {entry.corpusSize !== undefined && (
-                            <span className="rounded border border-line px-2 py-1">
-                              corpus: {entry.corpusSize}
-                            </span>
-                          )}
-                          {entry.essayId && (
-                            <span className="rounded border border-line px-2 py-1">
-                              {entry.essayId}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    )}
-                  </article>
-                );
-              })}
-            </div>
-          </section>
-        ))}
-      </div>
-    </section>
-  );
-}
-
-function AdminPanel({ language, onSignOut }) {
-  const t = copy[language];
-  usePageMeta(language, {
-    title: t.admin.title,
-    description: t.admin.workingTitle,
-  });
-  const { essays, loading, error: syncError } = useEssays(language, true);
-  const [form, setForm] = useState(createEmptyEssay);
-  const [editorLanguage, setEditorLanguage] = useState("nl");
-  const [isEditing, setIsEditing] = useState(false);
-  const [idTouched, setIdTouched] = useState(false);
-  const [search, setSearch] = useState("");
-  const [statusFilter, setStatusFilter] = useState("all");
-  const [saving, setSaving] = useState(false);
-  const [notice, setNotice] = useState("");
-  const [error, setError] = useState("");
-
-  const stats = useMemo(
-    () => ({
-      total: essays.length,
-      published: essays.filter((essay) => essay.status === "published").length,
-      draft: essays.filter((essay) => essay.status !== "published").length,
-      englishReady: essays.filter((essay) => hasEnglishTranslation(essay))
-        .length,
-    }),
-    [essays],
-  );
-
-  const filteredEssays = useMemo(() => {
-    const needle = search.trim().toLowerCase();
-    return essays.filter((essay) => {
-      const localized = localizeEssay(essay, language);
-      const statusMatch =
-        statusFilter === "all" || essay.status === statusFilter;
-      const searchMatch =
-        !needle ||
-        [
-          essay.title,
-          localized.displayTitle,
-          essay.id,
-          essay.excerpt,
-          localized.displayExcerpt,
-          ...(essay.categories || []),
-        ]
-          .filter(Boolean)
-          .some((value) => String(value).toLowerCase().includes(needle));
-      return statusMatch && searchMatch;
-    });
-  }, [essays, language, search, statusFilter]);
-
-  const startNew = () => {
-    setForm(createEmptyEssay());
-    setIsEditing(false);
-    setIdTouched(false);
-    setEditorLanguage("nl");
-    setNotice("");
-    setError("");
-  };
-
-  const handleEdit = (essay) => {
-    const translations = normalizeTranslations(essay);
-    setForm({
-      title: essay.title || "",
-      id: essay.id || "",
-      excerpt: essay.excerpt || "",
-      body: essay.body || "",
-      date: essay.date || new Date().toISOString().slice(0, 10),
-      status: essay.status || "draft",
-      categories: essay.categories || [],
-      translations,
-    });
-    setIsEditing(true);
-    setIdTouched(true);
-    setEditorLanguage(language === "en" ? "en" : "nl");
-    setNotice("");
-    setError("");
-  };
-
-  const currentText = editorLanguage === "en" ? form.translations.en : form;
-  const editorHelp =
-    editorLanguage === "en" ? t.admin.englishHelp : t.admin.dutchHelp;
-  const editorStats = useMemo(
-    () => getTextStats(currentText.body),
-    [currentText.body],
-  );
-
-  const uploadEssayImage = async (file) => {
-    const essayId = slugify(form.id || form.title || "draft");
-    if (!essayId) throw new Error(t.admin.imageUploadError);
-    const extension = file.name.includes(".")
-      ? file.name.split(".").pop()
-      : "jpg";
-    const safeName = cleanStorageName(file.name || `image.${extension}`);
-    const path = `essays/${essayId}/${Date.now()}-${safeName}`;
-    const imageRef = storageRef(storage, path);
-    await uploadBytes(imageRef, file, {
-      contentType: file.type || "image/jpeg",
-      customMetadata: {
-        essayId,
-        language: editorLanguage,
-      },
-    });
-    return getDownloadURL(imageRef);
-  };
-
-  const setLocalizedField = (field, value) => {
-    if (editorLanguage === "en") {
-      setForm((current) => ({
-        ...current,
-        translations: {
-          ...current.translations,
-          en: {
-            ...current.translations.en,
-            [field]: value,
-          },
-        },
-      }));
-      return;
-    }
-
-    if (field === "title") {
-      setForm((current) => ({
-        ...current,
-        title: value,
-        id: !isEditing && !idTouched ? slugify(value) : current.id,
-      }));
-      return;
-    }
-
-    setForm((current) => ({ ...current, [field]: value }));
-  };
-
-  const toggleCategory = (category) => {
-    setForm((current) => {
-      const hasCategory = current.categories.includes(category);
-      return {
-        ...current,
-        categories: hasCategory
-          ? current.categories.filter((item) => item !== category)
-          : [...current.categories, category],
-      };
-    });
-  };
-
-  const saveEssay = async (e) => {
-    e.preventDefault();
-    const id = isEditing ? form.id : slugify(form.id || form.title);
-    if (!id || !form.title.trim()) {
-      setError(t.admin.required);
-      return;
-    }
-
-    try {
-      setSaving(true);
-      setError("");
-      setNotice("");
-
-      const en = {
-        title: form.translations.en.title.trim(),
-        excerpt: form.translations.en.excerpt.trim(),
-        body: sanitizeHTML(form.translations.en.body),
-      };
-
-      const payload = {
-        id,
-        title: form.title.trim(),
-        excerpt: form.excerpt.trim(),
-        body: sanitizeHTML(form.body),
-        date: form.date,
-        status: form.status,
-        categories: form.categories,
-        translations: {
-          en,
-        },
-        titleEn: en.title,
-        excerptEn: en.excerpt,
-        bodyEn: en.body,
-        updatedAt: serverTimestamp(),
-      };
-      if (!isEditing) payload.createdAt = serverTimestamp();
-
-      await setDoc(doc(db, "essays", id), payload, { merge: true });
-      setForm((current) => ({ ...current, id }));
-      setIsEditing(true);
-      setIdTouched(true);
-      setNotice(t.admin.saved);
-    } catch (err) {
-      console.error("Essay save failed:", err);
-      setError(t.admin.saveError);
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const updateStatus = async (essay, nextStatus) => {
-    try {
-      setError("");
-      await setDoc(
-        doc(db, "essays", essay.id),
-        { status: nextStatus, updatedAt: serverTimestamp() },
-        { merge: true },
-      );
-      setNotice(
-        nextStatus === "published" ? t.admin.published : t.admin.drafted,
-      );
-      if (form.id === essay.id)
-        setForm((current) => ({ ...current, status: nextStatus }));
-    } catch (err) {
-      console.error("Status update failed:", err);
-      setError(t.admin.statusError);
-    }
-  };
-
-  const removeEssay = async (essay) => {
-    if (!confirm(t.admin.removeConfirm(essay.title || essay.id))) return;
-    try {
-      setError("");
-      await deleteDoc(doc(db, "essays", essay.id));
-      if (form.id === essay.id) startNew();
-      setNotice(t.admin.removed);
-    } catch (err) {
-      console.error("Essay delete failed:", err);
-      setError(t.admin.removeError);
-    }
-  };
-
-  return (
-    <section className="mx-auto max-w-7xl px-4 py-8 sm:px-6">
-      <div className="mb-6 flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-        <div>
-          <p className="inline-flex items-center gap-2 text-sm font-medium text-accent">
-            <ShieldCheck size={16} />
-            {t.admin.eyebrow}
-          </p>
-          <h1 className="mt-2 text-3xl font-semibold text-ink">
-            {t.admin.title}
-          </h1>
         </div>
-        <div className="flex flex-wrap gap-2">
-          <button
-            onClick={startNew}
-            className="inline-flex items-center gap-2 rounded-md bg-accent px-4 py-2.5 text-sm font-semibold text-paper transition hover:bg-ink"
-          >
-            <Plus size={17} />
-            {t.actions.newEssay}
-          </button>
-          <button
-            onClick={onSignOut}
-            className="inline-flex items-center gap-2 rounded-md border border-line bg-wash px-4 py-2.5 text-sm font-semibold text-ink transition hover:border-red-300/40 hover:text-red-300"
-          >
-            <LogOut size={17} />
-            {t.actions.signOut}
-          </button>
-        </div>
-      </div>
-
-      <div className="mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <AdminStat label={t.admin.total} value={stats.total} />
-        <AdminStat label={t.admin.live} value={stats.published} tone="green" />
-        <AdminStat label={t.admin.draft} value={stats.draft} tone="amber" />
-        <AdminStat
-          label={t.admin.englishReady}
-          value={stats.englishReady}
-          tone="blue"
-        />
-      </div>
-
-      {(syncError || error || notice) && (
-        <div className="mb-5 space-y-2">
-          {syncError && (
-            <p className="rounded-md border border-amber-300/20 bg-amber-300/10 px-3 py-2 text-sm text-amber-200">
-              {syncError}
-            </p>
-          )}
-          {error && (
-            <p className="rounded-md border border-red-300/20 bg-red-300/10 px-3 py-2 text-sm text-red-300">
-              {error}
-            </p>
-          )}
-          {notice && (
-            <p className="rounded-md border border-emerald-300/20 bg-emerald-300/10 px-3 py-2 text-sm text-emerald-300">
-              {notice}
-            </p>
-          )}
+      ) : (
+        <div className="prose prose-editorial max-w-none">
+          {paragraphs.map((paragraph) => (
+            <p key={paragraph}>{paragraph}</p>
+          ))}
         </div>
       )}
-
-      <div className="grid gap-5 lg:grid-cols-[minmax(320px,0.82fr)_minmax(0,1.35fr)]">
-        <aside className="rounded-lg border border-line bg-surface p-4">
-          <div className="space-y-3">
-            <label className="relative block">
-              <Search
-                className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted"
-                size={17}
-              />
-              <input
-                className="field pl-10"
-                placeholder={t.admin.search}
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-              />
-            </label>
-            <div className="grid grid-cols-3 gap-2">
-              {[
-                ["all", t.admin.all],
-                ["published", t.admin.live],
-                ["draft", t.admin.draft],
-              ].map(([value, label]) => (
-                <button
-                  key={value}
-                  onClick={() => setStatusFilter(value)}
-                  className={cx(
-                    "rounded-md border px-3 py-2 text-sm transition",
-                    statusFilter === value
-                      ? "border-accent/30 bg-accent/10 text-accent"
-                      : "border-line bg-wash text-muted hover:border-accent/30",
-                  )}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="mt-4 max-h-[780px] space-y-2 overflow-y-auto pr-1">
-            {loading && (
-              <p className="p-3 text-sm text-muted">{t.firebase.loading}</p>
-            )}
-            {!loading && filteredEssays.length === 0 && (
-              <p className="rounded-md border border-line bg-wash p-4 text-sm text-muted">
-                {t.admin.noEssays}
-              </p>
-            )}
-            {filteredEssays.map((essay) => {
-              const localized = localizeEssay(essay, language);
-              const englishReady = hasEnglishTranslation(essay);
-              return (
-                <div
-                  key={essay.id}
-                  className={cx(
-                    "rounded-md border p-3 transition",
-                    form.id === essay.id
-                      ? "border-accent/30 bg-accent/10"
-                      : "border-line bg-wash hover:border-line",
-                  )}
-                >
-                  <button
-                    onClick={() => handleEdit(essay)}
-                    className="block w-full text-left"
-                  >
-                    <div className="flex items-start justify-between gap-3">
-                      <div>
-                        <h3 className="font-semibold leading-snug text-ink">
-                          {localized.displayTitle || t.admin.untitled}
-                        </h3>
-                        <p className="mt-1 text-xs text-muted">{essay.id}</p>
-                      </div>
-                      <StatusBadge status={essay.status} language={language} />
-                    </div>
-                    <p className="mt-2 text-xs text-muted">
-                      {formatDate(essay.date, language)}
-                    </p>
-                    <div className="mt-3 flex flex-wrap gap-2">
-                      <span className="rounded border border-slate-400/20 bg-wash px-2 py-1 text-[11px] font-semibold text-muted">
-                        NL
-                      </span>
-                      <span
-                        className={cx(
-                          "rounded border px-2 py-1 text-[11px] font-semibold",
-                          englishReady
-                            ? "border-emerald-300/25 bg-emerald-300/10 text-emerald-300"
-                            : "border-amber-300/25 bg-amber-300/10 text-amber-200",
-                        )}
-                      >
-                        {englishReady ? "EN" : t.admin.translationMissing}
-                      </span>
-                    </div>
-                  </button>
-                  <div className="mt-3 flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      onClick={() => handleEdit(essay)}
-                      className="inline-flex items-center gap-1.5 rounded-md border border-line px-2.5 py-1.5 text-xs text-ink hover:border-accent/30"
-                    >
-                      <Pencil size={13} />
-                      {t.actions.edit}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        updateStatus(
-                          essay,
-                          essay.status === "published" ? "draft" : "published",
-                        )
-                      }
-                      className="inline-flex items-center gap-1.5 rounded-md border border-line px-2.5 py-1.5 text-xs text-ink hover:border-emerald-300/35"
-                    >
-                      <CheckCircle2 size={13} />
-                      {essay.status === "published"
-                        ? t.actions.draft
-                        : t.actions.publish}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => removeEssay(essay)}
-                      className="inline-flex items-center gap-1.5 rounded-md border border-line px-2.5 py-1.5 text-xs text-red-300 hover:border-red-300/35"
-                    >
-                      <Trash2 size={13} />
-                      {t.actions.remove}
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </aside>
-
-        <form
-          onSubmit={saveEssay}
-          className="rounded-lg border border-line bg-surface p-4 sm:p-5"
-        >
-          <div className="mb-5 flex flex-wrap items-center justify-between gap-3 border-b border-line pb-4">
-            <div>
-              <p className="text-sm text-muted">
-                {isEditing ? t.admin.existingEssay : t.admin.newEssay}
-              </p>
-              <h2 className="text-xl font-semibold text-ink">
-                {currentText.title || form.title || t.admin.workingTitle}
-              </h2>
-            </div>
-            <button
-              type="submit"
-              disabled={saving}
-              className="inline-flex items-center gap-2 rounded-md bg-accent px-4 py-2.5 text-sm font-semibold text-paper transition hover:bg-ink disabled:opacity-60"
-            >
-              <Save size={17} />
-              {saving ? t.actions.saving : t.actions.save}
-            </button>
-          </div>
-
-          <div className="mb-5 flex flex-wrap gap-2">
-            {[
-              ["nl", t.admin.dutchVersion],
-              ["en", t.admin.englishVersion],
-            ].map(([code, label]) => (
-              <button
-                key={code}
-                type="button"
-                onClick={() => setEditorLanguage(code)}
-                className={cx(
-                  "inline-flex items-center gap-2 rounded-md border px-3 py-2 text-sm transition",
-                  editorLanguage === code
-                    ? "border-accent/30 bg-accent/10 text-accent"
-                    : "border-line bg-wash text-muted hover:border-accent/30",
-                )}
-              >
-                <Languages size={15} />
-                {label}
-              </button>
-            ))}
-          </div>
-          <p className="mb-5 rounded-md border border-line bg-wash px-3 py-2 text-sm text-muted">
-            {editorHelp}
-          </p>
-
-          <div className="grid gap-4 md:grid-cols-2">
-            <label className="space-y-2">
-              <span className="text-sm font-medium text-muted">
-                {t.admin.titleLabel}
-              </span>
-              <input
-                className="field"
-                value={currentText.title}
-                onChange={(e) => setLocalizedField("title", e.target.value)}
-                placeholder={t.admin.titlePlaceholder}
-                maxLength={240}
-                required={editorLanguage === "nl"}
-              />
-            </label>
-            <label className="space-y-2">
-              <span className="text-sm font-medium text-muted">
-                {t.admin.slugLabel}
-              </span>
-              <input
-                className="field disabled:opacity-60"
-                value={form.id}
-                onChange={(e) => {
-                  setIdTouched(true);
-                  setForm((current) => ({
-                    ...current,
-                    id: slugify(e.target.value),
-                  }));
-                }}
-                placeholder={t.admin.slugPlaceholder}
-                disabled={isEditing || editorLanguage === "en"}
-                maxLength={200}
-                required
-              />
-            </label>
-            <label className="space-y-2">
-              <span className="text-sm font-medium text-muted">
-                {t.admin.dateLabel}
-              </span>
-              <input
-                type="date"
-                className="field"
-                value={form.date}
-                onChange={(e) =>
-                  setForm((current) => ({ ...current, date: e.target.value }))
-                }
-              />
-            </label>
-            <label className="space-y-2">
-              <span className="text-sm font-medium text-muted">
-                {t.admin.statusLabel}
-              </span>
-              <select
-                className="field"
-                value={form.status}
-                onChange={(e) =>
-                  setForm((current) => ({ ...current, status: e.target.value }))
-                }
-              >
-                <option value="draft">{t.status.draft}</option>
-                <option value="published">{t.status.published}</option>
-              </select>
-            </label>
-            <label className="space-y-2 md:col-span-2">
-              <span className="text-sm font-medium text-muted">
-                {t.admin.excerptLabel}
-              </span>
-              <textarea
-                className="field min-h-24 resize-y"
-                value={currentText.excerpt}
-                onChange={(e) => setLocalizedField("excerpt", e.target.value)}
-                placeholder={t.admin.excerptPlaceholder}
-                maxLength={500}
-              />
-            </label>
-          </div>
-
-          <div className="mt-5">
-            <p className="mb-2 text-sm font-medium text-muted">
-              {t.admin.categoriesLabel}
-            </p>
-            <div className="flex flex-wrap gap-2">
-              {CATEGORIES.map((category) => {
-                const active = form.categories.includes(category);
-                return (
-                  <button
-                    key={category}
-                    type="button"
-                    onClick={() => toggleCategory(category)}
-                    className={cx(
-                      "rounded-md border px-3 py-2 text-sm transition",
-                      active
-                        ? "border-accent/30 bg-accent/10 text-accent"
-                        : "border-line bg-wash text-muted hover:border-accent/30",
-                    )}
-                  >
-                    {categoryLabels[language][category] || category}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="mt-6">
-            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-              <p className="text-sm font-medium text-muted">
-                {t.admin.bodyLabel}
-              </p>
-              <div className="inline-flex items-center gap-2 rounded-md border border-line bg-wash px-2.5 py-1.5 text-xs text-muted">
-                <FileText size={13} />
-                <span>{t.admin.textStats}</span>
-                <span>{t.admin.wordCount(editorStats.words)}</span>
-                <span>{t.admin.readingTime(editorStats.minutes)}</span>
-              </div>
-            </div>
-            <Suspense
-              fallback={
-                <p className="py-12 text-sm text-muted" role="status">
-                  {language === "nl"
-                    ? "Schrijfomgeving laden…"
-                    : "Loading editor…"}
-                </p>
-              }
-            >
-              <TipTapEditor
-                value={currentText.body}
-                onChange={(val) => setLocalizedField("body", val)}
-                language={language}
-                onUploadImage={uploadEssayImage}
-              />
-            </Suspense>
-          </div>
-
-          <div className="mt-6 rounded-lg border border-line bg-surface p-4">
-            <div className="mb-3 flex items-center gap-2 text-sm font-medium text-muted">
-              <FileText size={16} />
-              {t.admin.preview}
-            </div>
-            <div
-              className="prose prose-editorial max-w-none prose-headings:text-ink prose-a:text-accent"
-              dangerouslySetInnerHTML={{
-                __html: sanitizeHTML(
-                  currentText.body || `<p>${t.admin.noText}</p>`,
-                ),
-              }}
-            />
-          </div>
-        </form>
+      <div className="info-links">
+        <Link className="text-link" to="/essays">
+          {t.actions.readEssays} <ArrowRight size={17} />
+        </Link>
+        <Link className="text-link" to="/feedback">
+          {t.nav.feedback} <ArrowUpRight size={16} />
+        </Link>
       </div>
-
-      <div className="mt-6 grid gap-5 xl:grid-cols-3">
-        <AdminFeedbackInbox language={language} />
-        <AdminCommentsPanel language={language} />
-        <AdminClarusLogsPanel language={language} />
-      </div>
-    </section>
-  );
-}
-
-function AdminStat({ label, value, tone = "blue" }) {
-  const toneClass =
-    tone === "green"
-      ? "text-emerald-300 border-emerald-300/20 bg-emerald-300/8"
-      : tone === "amber"
-        ? "text-amber-200 border-amber-300/20 bg-amber-300/8"
-        : tone === "red"
-          ? "text-red-300 border-red-300/20 bg-red-300/8"
-          : "text-accent border-accent/30 bg-accent/10";
-
-  return (
-    <div className={cx("rounded-lg border p-4", toneClass)}>
-      <p className="text-sm text-muted">{label}</p>
-      <p className="mt-2 text-3xl font-semibold text-ink">{value}</p>
-    </div>
-  );
-}
-
-function AboutPage({ language }) {
-  const t = copy[language].pages;
-  usePageMeta(language, {
-    title: t.aboutTitle,
-    description: t.about[0],
-  });
-  return (
-    <section className="info-page mx-auto max-w-3xl px-4 py-14 sm:px-6">
-      <p className="text-sm font-medium text-accent">{t.aboutEyebrow}</p>
-      <h1 className="mt-2 text-4xl font-semibold text-ink">{t.aboutTitle}</h1>
-      <div className="prose prose-editorial mt-8 max-w-none prose-a:text-accent">
-        {t.about.map((paragraph) => (
-          <p key={paragraph}>{paragraph}</p>
-        ))}
-      </div>
-      <Link
-        to="/feedback"
-        className="mt-8 inline-flex items-center gap-2 rounded-md bg-accent px-4 py-2.5 text-sm font-semibold text-paper transition hover:bg-ink"
-      >
-        <MessageSquare size={16} />
-        {copy[language].nav.feedback}
-      </Link>
-    </section>
-  );
-}
-
-function RoadmapPage({ language }) {
-  const t = copy[language].pages;
-  usePageMeta(language, {
-    title: t.roadmapTitle,
-    description: t.laterItems[0],
-  });
-  return (
-    <section className="info-page mx-auto max-w-4xl px-4 py-14 sm:px-6">
-      <p className="text-sm font-medium text-accent">{t.roadmapEyebrow}</p>
-      <h1 className="mt-2 text-4xl font-semibold text-ink">{t.roadmapTitle}</h1>
-      <div className="mt-8 grid gap-4 md:grid-cols-2">
-        <RoadmapBlock title={t.now} items={t.nowItems} />
-        <RoadmapBlock title={t.later} items={t.laterItems} />
-      </div>
-    </section>
-  );
-}
-
-function RoadmapBlock({ title, items }) {
-  return (
-    <div className="glow-surface rounded-lg border border-line bg-surface p-5">
-      <h2 className="text-xl font-semibold text-ink">{title}</h2>
-      <ul className="mt-4 space-y-3">
-        {items.map((item) => (
-          <li key={item} className="flex gap-3 text-sm leading-6 text-muted">
-            <CheckCircle2 className="mt-1 shrink-0 text-accent" size={16} />
-            <span>{item}</span>
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-}
-
-function PrivacyPage({ language }) {
-  const t = copy[language].pages;
-  usePageMeta(language, {
-    title: t.privacyTitle,
-    description: t.privacy[0],
-  });
-  return (
-    <section className="info-page mx-auto max-w-3xl px-4 py-14 sm:px-6">
-      <p className="text-sm font-medium text-accent">{t.privacyEyebrow}</p>
-      <h1 className="mt-2 text-4xl font-semibold text-ink">{t.privacyTitle}</h1>
-      <div className="prose prose-editorial mt-8 max-w-none prose-a:text-accent">
-        {t.privacy.map((paragraph) => (
-          <p key={paragraph}>{paragraph}</p>
-        ))}
-      </div>
-      <Link
-        to="/feedback"
-        className="mt-8 inline-flex items-center gap-2 rounded-md bg-accent px-4 py-2.5 text-sm font-semibold text-paper transition hover:bg-ink"
-      >
-        <MessageSquare size={16} />
-        {copy[language].nav.feedback}
-      </Link>
     </section>
   );
 }
@@ -3797,11 +2214,8 @@ function NotFoundPage({ language }) {
         title={t.pages.notFoundTitle}
         body={t.pages.notFoundBody}
         action={
-          <Link
-            to="/"
-            className="mt-5 inline-flex items-center gap-2 rounded-md bg-accent px-4 py-2.5 text-sm font-semibold text-paper"
-          >
-            {t.actions.toStart}
+          <Link to="/essays" className="text-link mt-5">
+            {t.actions.readEssays}
             <ArrowRight size={16} />
           </Link>
         }
@@ -3851,7 +2265,16 @@ function Footer({ language }) {
 }
 
 export default function App() {
+  return (
+    <Router>
+      <Site />
+    </Router>
+  );
+}
+
+function Site() {
   const [language, setLanguage] = useLanguage();
+  const readingList = useReadingList();
   const [admin, setAdmin] = useState(false);
 
   useEffect(() => {
@@ -3886,23 +2309,24 @@ export default function App() {
   }, []);
 
   const handleSignOut = async () => {
+    if (!confirmAdminSignOut(language)) return;
     await signOut(getAuth(app));
     setAdmin(false);
   };
 
   return (
-    <Router>
+    <ReadingList.Provider value={readingList}>
       <RouteScroll />
       <div className="site-shell">
+        <a href="#main-content" className="skip-link">
+          {language === "nl" ? "Naar de inhoud" : "Skip to content"}
+        </a>
         <Header
           language={language}
           setLanguage={setLanguage}
           admin={admin}
           onSignOut={handleSignOut}
         />
-        <a href="#main-content" className="skip-link">
-          {language === "nl" ? "Naar de inhoud" : "Skip to content"}
-        </a>
         <main id="main-content" tabIndex={-1}>
           <Routes>
             <Route path="/" element={<HomePage language={language} />} />
@@ -3914,42 +2338,52 @@ export default function App() {
               path="/essays/:id"
               element={<EssayPage language={language} />}
             />
-            <Route path="/over" element={<AboutPage language={language} />} />
+            <Route
+              path="/over"
+              element={<InfoPage page="about" language={language} />}
+            />
             <Route
               path="/feedback"
               element={<FeedbackPage language={language} />}
             />
             <Route
               path="/clarus"
-              element={<ClarusPage language={language} />}
+              element={<ClarusPage key={language} language={language} />}
             />
             <Route
               path="/roadmap"
-              element={<RoadmapPage language={language} />}
+              element={<InfoPage page="roadmap" language={language} />}
             />
             <Route
               path="/privacy"
-              element={<PrivacyPage language={language} />}
+              element={<InfoPage page="privacy" language={language} />}
             />
             <Route
               path="/admin"
               element={
-                admin ? (
-                  <AdminPanel language={language} onSignOut={handleSignOut} />
-                ) : (
-                  <AdminLogin
+                <Suspense
+                  fallback={
+                    <div className="page-width py-16" role="status">
+                      {language === "nl" ? "Beheer laden…" : "Loading editor…"}
+                    </div>
+                  }
+                >
+                  <AdminPage
+                    admin={admin}
                     language={language}
+                    onSignOut={handleSignOut}
                     onLogin={() => setAdmin(true)}
                   />
-                )
+                </Suspense>
               }
             />
             <Route path="*" element={<NotFoundPage language={language} />} />
           </Routes>
         </main>
         <Footer language={language} />
+        <ReadingNotice language={language} />
       </div>
       <Analytics />
-    </Router>
+    </ReadingList.Provider>
   );
 }

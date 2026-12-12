@@ -1,190 +1,221 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Info, MessageSquare, RefreshCcw, Send, Square, X } from "lucide-react";
+import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpLeft,
+  Info,
+  Plus,
+  Square,
+  X,
+} from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import "./ChatPanel.css";
 
-const PANEL_WIDTH = 430;
-
-function cx(...classes) {
-  return classes.filter(Boolean).join(" ");
-}
+// Keep the visible input limit and request history in sync with Clarus.
+const QUESTION_LIMIT = 1800;
+const HISTORY_LIMIT = 8;
 
 const copy = {
   nl: {
-    aria: "Clarus chatpaneel",
-    title: "Clarus",
-    over: "Over",
-    conversation: "Gesprek",
+    aria: "Gesprek met Clarus",
     about: "Over Clarus",
-    indexed: (amount) => `${amount} essays in de aanbevelingsindex.`,
+    back: "Terug naar het gesprek",
+    indexed: (count) => count + (count === 1 ? " essay" : " essays"),
     newChat: "Nieuw gesprek",
+    reset: "Dit gesprek wissen en opnieuw beginnen?",
+    cancel: "Annuleren",
     close: "Sluiten",
     send: "Verstuur",
     stop: "Stop antwoord",
-    stopped: "Antwoord gestopt. Je kunt een nieuwe vraag stellen.",
-    connectionError:
-      "Clarus is even niet bereikbaar. Je vraag staat weer klaar om opnieuw te versturen.",
-    inputHint: "Enter om te versturen · Shift + Enter voor een nieuwe regel",
-    placeholder: "Stel een vraag over dit essay...",
-    corpusPlaceholder: "Vraag welk essay past bij jouw vraag...",
-    loading: "Clarus formuleert een antwoord.",
-    queued:
-      "Clarus denkt na over je vraag. Bij het eerste gesprek kan dit iets langer duren.",
-    noBackend:
-      "Clarus is op dit moment niet beschikbaar. Probeer het later opnieuw.",
-    emptyAnswer: "Clarus gaf geen bruikbaar antwoord terug.",
-    intro: (title) =>
-      `Ik ben Clarus. Stel een precieze vraag over "${title}", een begrip, een argument of een bezwaar.`,
-    corpusIntro:
-      "Ik ben Clarus. Beschrijf wat je wilt begrijpen, dan wijs ik je naar passende essays uit het archief en verduidelijk ik de begrippen.",
-    notice:
-      "Gesprekken worden gelogd om fouten, stijl en bruikbaarheid te beoordelen. Deel geen persoonlijke of gevoelige informatie.",
-    corpusNotice:
-      "Clarus helpt je essays te ontdekken en de ideeën daarin te onderzoeken. Zijn antwoorden zijn gebaseerd op het publieke archief.",
-    aboutTitle: "Wat Clarus is",
-    aboutBody: [
-      "Clarus is de reflectieve assistent van degrondvraag.com. De naam verwijst naar helderheid.",
-      "Het systeem is geen religieuze autoriteit en geen RAG-database. Clarus gebruikt de essaytekst, het publieke essayarchief, de gesprekscontext en vooraf geschreven instructies om vragen te verhelderen.",
-      "Op deze pagina is zijn taak smal: lezers naar passende essays leiden en begrippen binnen de thematiek van de site preciezer maken.",
-      "Gesprekken worden op de backend gelogd, zodat de beheerder fouten, stijl en bruikbaarheid kan evalueren. Deel daarom geen persoonlijke, medische, juridische of gevoelige informatie.",
-      "De beheerder houdt zichzelf bewust buiten de publieke ervaring. Clarus mag niet speculeren over zijn identiteit.",
+    stopped: "Antwoord gestopt.",
+    failed: "Het antwoord kon niet worden geladen.",
+    unavailable: "Clarus is nu niet bereikbaar. Probeer het later opnieuw.",
+    retry: "Opnieuw proberen",
+    tooLong: "Kort je vraag in om te versturen.",
+    latest: "Naar het laatste bericht",
+    you: "Jij",
+    placeholder: "Vraag iets over dit essay…",
+    corpusPlaceholder: "Stel je vraag…",
+    loading: "Clarus denkt na…",
+    intro: "Wat wil je uit dit essay halen?",
+    corpusIntro: "Waar denk je over na?",
+    corpusGuide:
+      "Beschrijf een idee of twijfel. Ik zoek er een essay bij en vertel je waarom het past.",
+    starters: [
+      "Welke aanname ligt aan dit essay ten grondslag?",
+      "Wat is het sterkste tegenargument?",
     ],
+    scope:
+      "Clarus is een AI die je helpt de essays te onderzoeken. Antwoorden kunnen fouten bevatten. Controleer een uitleg bij de oorspronkelijke tekst.",
+    saved:
+      "Afgeronde gesprekken bij dit essay blijven in deze browser bewaard. Met ‘Nieuw gesprek’ wis je de lokale versie.",
+    temporary:
+      "Als je deze pagina verlaat, verdwijnt dit gesprek uit het venster.",
+    notice:
+      "Gesprekken worden opgeslagen voor evaluatie. Deel geen gevoelige informatie.",
   },
   en: {
-    aria: "Clarus chat panel",
-    title: "Clarus",
-    over: "About",
-    conversation: "Conversation",
+    aria: "Conversation with Clarus",
     about: "About Clarus",
-    indexed: (amount) => `${amount} essays indexed for recommendations.`,
+    back: "Back to conversation",
+    indexed: (count) => count + (count === 1 ? " essay" : " essays"),
     newChat: "New conversation",
+    reset: "Clear this conversation and start over?",
+    cancel: "Cancel",
     close: "Close",
     send: "Send",
     stop: "Stop response",
-    stopped: "Response stopped. You can ask another question.",
-    connectionError:
-      "Clarus could not be reached. Your question is ready to send again.",
-    inputHint: "Enter to send · Shift + Enter for a new line",
-    placeholder: "Ask a question about this essay...",
-    corpusPlaceholder: "Ask which essay fits your question...",
-    loading: "Clarus is composing an answer.",
-    queued:
-      "Clarus is thinking about your question. The first response may take a little longer.",
-    noBackend: "Clarus is currently unavailable. Please try again later.",
-    emptyAnswer: "Clarus returned no usable answer.",
-    intro: (title) =>
-      `I am Clarus. Ask a precise question about "${title}", a concept, an argument or an objection.`,
-    corpusIntro:
-      "I am Clarus. Describe what you want to understand, and I will point you to fitting essays from the archive and clarify the concepts.",
-    notice:
-      "Conversations are logged so errors, style and usefulness can be reviewed. Do not share personal or sensitive information.",
-    corpusNotice:
-      "Clarus helps you discover essays and explore their ideas. Its answers draw on the public archive.",
-    aboutTitle: "What Clarus Is",
-    aboutBody: [
-      "Clarus is the reflective assistant of degrondvraag.com. The name points to clarity.",
-      "The system is not a religious authority and not a RAG database. Clarus uses essay text, the public essay archive, the conversation and pre-written instructions to clarify questions.",
-      "On this page its task is narrow: guide readers to fitting essays and make concepts within the site's themes more precise.",
-      "Conversations are logged on the backend so the administrator can evaluate errors, style and usefulness. Do not share personal, medical, legal or sensitive information.",
-      "The administrator deliberately keeps himself outside the public experience. Clarus must not speculate about his identity.",
+    stopped: "Response stopped.",
+    failed: "The answer could not be loaded.",
+    unavailable: "Clarus is unavailable. Please try again later.",
+    retry: "Try again",
+    tooLong: "Shorten your question to send it.",
+    latest: "Jump to latest message",
+    you: "You",
+    placeholder: "Ask about this essay…",
+    corpusPlaceholder: "Ask a question…",
+    loading: "Clarus is thinking…",
+    intro: "What would you like to explore?",
+    corpusIntro: "What’s on your mind?",
+    corpusGuide:
+      "Describe an idea or a doubt. I’ll find an essay and explain how it relates to your question.",
+    starters: [
+      "What assumption underlies this essay?",
+      "What is the strongest counterargument?",
     ],
+    scope:
+      "Clarus is an AI that helps you explore the essays. Answers can contain errors. Check explanations against the original text.",
+    saved:
+      "Completed exchanges on this essay are kept in this browser. Starting a new conversation clears your local copy.",
+    temporary:
+      "This conversation disappears from view when you leave this page.",
+    notice:
+      "Conversations are logged for review. Please avoid sharing sensitive information.",
   },
 };
 
-function getSessionKey(language, essayId, contextType) {
-  return `clarus-chat-history-v4:${contextType}:${language}:${essayId || "essay"}`;
-}
-
-function toBackendHistory(messages) {
-  return messages
-    .filter((message) => !message.pending)
-    .map((message) => ({
-      role: message.from === "user" ? "user" : "assistant",
-      content: message.text,
-    }));
-}
-
-function parseSseRecord(record) {
-  const lines = record.split("\n");
-  let event = "message";
-  const data = [];
-
-  for (const line of lines) {
-    if (line.startsWith("event:")) event = line.slice(6).trim();
-    if (line.startsWith("data:")) data.push(line.slice(5).trimStart());
+function restoreHistory(key) {
+  if (!key) return [];
+  try {
+    const history = JSON.parse(localStorage.getItem(key))?.history;
+    if (!Array.isArray(history)) return [];
+    // The old transcript also contained an introductory line and pending replies.
+    const turns = [];
+    for (let i = 0; i + 1 < history.length; i++) {
+      const question = history[i];
+      const answer = history[i + 1];
+      if (
+        question?.from === "user" &&
+        answer?.from === "clarus" &&
+        !answer.pending &&
+        typeof question.text === "string" &&
+        typeof answer.text === "string" &&
+        answer.text.trim()
+      ) {
+        turns.push(question, answer);
+      }
+    }
+    return turns;
+  } catch {
+    return [];
   }
-
-  return {
-    event,
-    payload: data.length ? JSON.parse(data.join("\n")) : {},
-  };
 }
 
-function MarkdownMessage({ children }) {
-  return (
-    <ReactMarkdown
-      remarkPlugins={[remarkGfm]}
-      components={{
-        p: ({ children: nodeChildren }) => (
-          <p className="mb-2 last:mb-0">{nodeChildren}</p>
-        ),
-        strong: ({ children: nodeChildren }) => (
-          <strong className="font-semibold text-ink">{nodeChildren}</strong>
-        ),
-        em: ({ children: nodeChildren }) => (
-          <em className="text-accent">{nodeChildren}</em>
-        ),
-        ol: ({ children: nodeChildren }) => (
-          <ol className="mb-2 list-decimal space-y-1 pl-5">{nodeChildren}</ol>
-        ),
-        ul: ({ children: nodeChildren }) => (
-          <ul className="mb-2 list-disc space-y-1 pl-5">{nodeChildren}</ul>
-        ),
-        li: ({ children: nodeChildren }) => (
-          <li className="pl-1">{nodeChildren}</li>
-        ),
-        h1: ({ children: nodeChildren }) => (
-          <h3 className="mb-2 text-base font-semibold text-ink">
-            {nodeChildren}
-          </h3>
-        ),
-        h2: ({ children: nodeChildren }) => (
-          <h3 className="mb-2 text-base font-semibold text-ink">
-            {nodeChildren}
-          </h3>
-        ),
-        h3: ({ children: nodeChildren }) => (
-          <h3 className="mb-2 text-sm font-semibold text-ink">
-            {nodeChildren}
-          </h3>
-        ),
-        code: ({ children: nodeChildren }) => (
-          <code className="rounded border border-line bg-surface px-1 py-0.5 text-[0.92em] text-accent">
-            {nodeChildren}
-          </code>
-        ),
-      }}
-    >
-      {String(children || "")}
-    </ReactMarkdown>
-  );
+function saveHistory(key, history) {
+  if (!key) return;
+  try {
+    if (history.length) localStorage.setItem(key, JSON.stringify({ history }));
+    else localStorage.removeItem(key);
+  } catch {
+    // The chat also works when persistent storage is unavailable.
+  }
 }
 
-function TypingIndicator({ label }) {
+async function streamAnswer(response, onToken) {
+  if (!response.ok || !response.body) throw new Error("Missing answer");
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let answer = "";
+
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      buffer += decoder.decode(value, { stream: !done });
+      const records = buffer.split(/\r?\n\r?\n/);
+      buffer = done ? "" : records.pop();
+      for (const record of records) {
+        const lines = record.split(/\r?\n/);
+        const event = lines
+          .find((line) => line.startsWith("event:"))
+          ?.slice(6)
+          .trim();
+        if (event === "error") throw new Error("Interrupted answer");
+        if (event === "done") {
+          if (!answer.trim()) throw new Error("Empty answer");
+          return answer;
+        }
+        if (event !== "token") continue;
+        const data = lines
+          .filter((line) => line.startsWith("data:"))
+          .map((line) => line.slice(5).trimStart())
+          .join("\n");
+        const { token } = JSON.parse(data);
+        if (typeof token !== "string" || !token) continue;
+        answer += token;
+        onToken(answer);
+      }
+      if (done) throw new Error("Incomplete answer");
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+}
+
+const markdownPlugins = [remarkGfm];
+function MessageHeading({ children }) {
+  return <h3>{children}</h3>;
+}
+const markdownComponents = {
+  h1: MessageHeading,
+  h2: MessageHeading,
+  h3: MessageHeading,
+};
+
+const Message = memo(function Message({ from, text, t }) {
+  const user = from === "user";
   return (
-    <div
-      className="inline-flex items-center gap-1.5 py-1"
-      aria-label={label}
-      role="status"
-    >
-      <span className="typing-dot" />
-      <span className="typing-dot typing-dot-delay-1" />
-      <span className="typing-dot typing-dot-delay-2" />
+    <div className={user ? "dialogue-question" : "dialogue-answer"}>
+      <span className="dialogue-author">{user ? t.you : "Clarus"}</span>
+      {user ? (
+        <p>{text}</p>
+      ) : (
+        <ReactMarkdown
+          remarkPlugins={markdownPlugins}
+          components={markdownComponents}
+        >
+          {text}
+        </ReactMarkdown>
+      )}
     </div>
   );
+});
+
+export default function ChatPanel(props) {
+  if (!props.essay?.body && !props.essayCorpus?.length) return null;
+  const key = [
+    "clarus-chat-history-v4",
+    props.contextType || "essay",
+    props.language || "nl",
+    props.essay?.id || "essay",
+  ].join(":");
+  // A new language, context or essay gets a fresh transcript and request lifetime.
+  return <Conversation key={key} sessionKey={key} {...props} />;
 }
 
-export default function ChatPanel({
+function Conversation({
+  sessionKey,
   essay,
   essayCorpus = [],
   contextType = "essay",
@@ -197,497 +228,354 @@ export default function ChatPanel({
   const t = copy[language] || copy.nl;
   const isCorpus = contextType === "corpus";
   const embedded = variant === "embedded";
-  const sessionKey = useMemo(
-    () => getSessionKey(language, essay?.id, contextType),
-    [contextType, language, essay?.id],
-  );
-  const initialMessages = useMemo(
-    () => [
-      {
-        from: "clarus",
-        text: isCorpus ? t.corpusIntro : t.intro(essay?.title || "dit essay"),
-      },
-    ],
-    [essay?.title, isCorpus, t],
-  );
-
-  const [messages, setMessages] = useState(() => {
-    if (isCorpus) return initialMessages;
-    try {
-      const item = JSON.parse(localStorage.getItem(sessionKey));
-      if (Array.isArray(item?.history)) return item.history;
-    } catch (err) {
-      console.warn("Could not restore Clarus session:", err);
-    }
-    return initialMessages;
-  });
+  const storageKey = isCorpus ? null : sessionKey;
+  const [history, setHistory] = useState(() => restoreHistory(storageKey));
+  const [turn, setTurn] = useState(null);
   const [input, setInput] = useState("");
-  const [loading, setLoading] = useState(false);
-  const [visible, setVisible] = useState(false);
-  const [activeTab, setActiveTab] = useState("conversation");
+  const [about, setAbout] = useState(false);
+  const [confirmReset, setConfirmReset] = useState(false);
+  const [follow, setFollow] = useState(true);
   const conversationRef = useRef(null);
   const inputRef = useRef(null);
   const panelRef = useRef(null);
   const requestRef = useRef(null);
-  const followMessages = useRef(true);
+  const loading = Boolean(turn && !turn.error);
+  const empty = !history.length && !turn;
+  const length = Array.from(input.trim()).length;
+  const tooLong = length > QUESTION_LIMIT;
 
-  useEffect(() => () => requestRef.current?.abort(), []);
+  useEffect(
+    () => () => {
+      requestRef.current?.abort();
+      requestRef.current = null;
+    },
+    [],
+  );
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (embedded) return;
-    const previousFocus = document.activeElement;
+    const dialog = panelRef.current;
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
-    inputRef.current?.focus();
-    const handleKey = (event) => {
-      if (event.key === "Escape") onClose?.();
-      if (event.key !== "Tab") return;
-      const controls = panelRef.current?.querySelectorAll(
-        'button:not(:disabled), textarea:not(:disabled), a[href], [tabindex="0"]',
-      );
-      if (!controls?.length) return;
-      const first = controls[0];
-      const last = controls[controls.length - 1];
-      if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first.focus();
-      }
-    };
-    document.addEventListener("keydown", handleKey);
+    dialog.showModal();
+    inputRef.current.focus({ preventScroll: true });
     return () => {
+      dialog.close();
       document.body.style.overflow = previousOverflow;
-      document.removeEventListener("keydown", handleKey);
-      previousFocus?.focus();
     };
-  }, [embedded, onClose]);
-
-  useEffect(() => {
-    if (!embedded) setVisible(true);
   }, [embedded]);
 
-  useEffect(() => {
-    if (isCorpus) {
-      setMessages(initialMessages);
-      return;
-    }
-    setMessages(() => {
-      try {
-        const item = JSON.parse(localStorage.getItem(sessionKey));
-        if (Array.isArray(item?.history)) return item.history;
-      } catch (err) {
-        console.warn("Could not restore Clarus session:", err);
-      }
-      return initialMessages;
-    });
-  }, [initialMessages, isCorpus, sessionKey]);
-
-  useEffect(() => {
-    if (isCorpus) return;
-    localStorage.setItem(sessionKey, JSON.stringify({ history: messages }));
-  }, [isCorpus, messages, sessionKey]);
-
-  useEffect(() => {
+  useLayoutEffect(() => {
     const container = conversationRef.current;
-    if (container && followMessages.current)
-      container.scrollTop = container.scrollHeight;
-  }, [messages, activeTab]);
+    if (container && follow) container.scrollTop = container.scrollHeight;
+  }, [history, turn, follow, about]);
 
   useEffect(() => {
-    if (initialInput) {
-      setInput(initialInput);
-      setActiveTab("conversation");
+    if (!initialInput) return;
+    setAbout(false);
+    setConfirmReset(false);
+    setInput(initialInput);
+    const frame = requestAnimationFrame(() => {
       inputRef.current?.focus({ preventScroll: true });
-      inputRef.current?.scrollIntoView({
-        block: "nearest",
-        behavior: "smooth",
-      });
-    }
+      inputRef.current?.scrollIntoView({ block: "nearest" });
+    });
+    return () => cancelAnimationFrame(frame);
   }, [initialInput, initialInputKey]);
 
-  const handleNewChat = () => {
-    setMessages(initialMessages);
-    setActiveTab("conversation");
+  function startOver() {
+    setHistory([]);
+    saveHistory(storageKey, []);
+    setTurn(null);
     setInput("");
-    followMessages.current = true;
-  };
+    setConfirmReset(false);
+    setFollow(true);
+    inputRef.current.focus({ preventScroll: true });
+  }
 
-  const handleClose = () => {
-    if (!onClose) return;
-    setVisible(false);
-    window.setTimeout(onClose, 180);
-  };
-
-  const askClarus = async (question) => {
-    const backendUrl = import.meta.env.VITE_BACKEND_URL;
-    if (!backendUrl) {
-      setMessages((current) => [
-        ...current,
-        { from: "clarus", text: t.noBackend },
-      ]);
-      return;
-    }
-
-    setLoading(true);
-    followMessages.current = true;
+  async function ask(question) {
+    if (!question || requestRef.current) return;
+    setConfirmReset(false);
+    setFollow(true);
+    if (input.trim() === question) setInput("");
     const controller = new AbortController();
     requestRef.current = controller;
-    const userMessage = { from: "user", text: question };
-    const placeholderMessage = {
-      from: "clarus",
-      text: t.queued,
-      pending: true,
-    };
-    const outgoingMessages = [...messages, userMessage, placeholderMessage];
-    const placeholderIndex = outgoingMessages.length - 1;
-    setMessages(outgoingMessages);
-
-    const updatePlaceholder = (text, pending = true) => {
-      setMessages((current) =>
-        current.map((message, index) =>
-          index === placeholderIndex ? { ...message, text, pending } : message,
-        ),
-      );
-    };
-
+    setTurn({ question, answer: "" });
     let answer = "";
     try {
-      const res = await fetch(`${backendUrl}/chat-stream`, {
-        method: "POST",
-        signal: controller.signal,
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          vraag: question,
-          language,
-          contextType,
-          essay: essay?.body || "",
-          essayId: essay?.id,
-          essayTitle: essay?.title,
-          essayCorpus,
-          history: toBackendHistory(messages),
-        }),
-      });
-
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        throw new Error(data?.error || `Server error ${res.status}`);
-      }
-      if (!res.body) throw new Error(t.emptyAnswer);
-
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = "";
-
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-
-        buffer += decoder.decode(value, { stream: true });
-        const records = buffer.split("\n\n");
-        buffer = records.pop() || "";
-
-        for (const record of records) {
-          if (!record.trim()) continue;
-          const { event, payload } = parseSseRecord(record);
-          if (event === "status" && !answer) {
-            updatePlaceholder(payload.message || t.queued);
-          }
-          if (event === "token") {
-            answer += payload.token || "";
-            updatePlaceholder(answer || t.loading, false);
-          }
-          if (event === "error") {
-            throw new Error(payload.error || t.emptyAnswer);
-          }
-          if (event === "done") {
-            updatePlaceholder(answer || t.emptyAnswer, false);
-          }
-        }
-      }
-
-      if (!answer) throw new Error(t.emptyAnswer);
-      updatePlaceholder(answer, false);
-    } catch (err) {
-      if (err?.name !== "AbortError") setInput(question);
-      updatePlaceholder(
-        err?.name === "AbortError"
-          ? answer || t.stopped
-          : err instanceof TypeError
-            ? t.connectionError
-            : err instanceof Error
-              ? err.message
-              : t.emptyAnswer,
-        false,
+      const endpoint = import.meta.env.VITE_BACKEND_URL;
+      if (!endpoint) throw new TypeError("Unavailable");
+      const response = await fetch(
+        endpoint.replace(/\/$/, "") + "/chat-stream",
+        {
+          method: "POST",
+          signal: controller.signal,
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            vraag: question,
+            language,
+            contextType,
+            essay: essay?.body || "",
+            essayId: essay?.id,
+            essayTitle: essay?.title,
+            essayCorpus,
+            history: history.slice(-HISTORY_LIMIT).map(({ from, text }) => ({
+              role: from === "user" ? "user" : "assistant",
+              content: text,
+            })),
+          }),
+        },
       );
+      const result = await streamAnswer(response, (text) => {
+        answer = text;
+        setTurn({ question, answer: text });
+      });
+      if (controller.signal.aborted) throw controller.signal.reason;
+      const complete = [
+        ...history,
+        { from: "user", text: question },
+        { from: "clarus", text: result },
+      ];
+      saveHistory(storageKey, complete);
+      setHistory(complete);
+      setTurn(null);
+    } catch (error) {
+      if (requestRef.current !== controller) return;
+      const reason = controller.signal.aborted
+        ? t.stopped
+        : error instanceof TypeError
+          ? t.unavailable
+          : t.failed;
+      setInput((draft) => draft || question);
+      setTurn({ question, answer, error: reason });
     } finally {
-      setLoading(false);
-      requestRef.current = null;
+      if (requestRef.current === controller) requestRef.current = null;
     }
-  };
+  }
 
-  const handleSubmit = (event) => {
-    event.preventDefault();
-    const question = input.trim();
-    if (!question || loading) return;
-    setInput("");
-    askClarus(question);
-  };
-
-  if (!essay?.body && !essayCorpus.length) return null;
-
-  const tabClass = (tab) =>
-    cx(
-      "inline-flex items-center justify-center gap-2 rounded px-3 py-2 text-xs font-semibold transition",
-      activeTab === tab
-        ? embedded
-          ? "bg-wash text-accent shadow-none"
-          : "bg-accent text-paper"
-        : "text-muted hover:bg-wash hover:text-ink",
-    );
-
-  const chatContent = (
+  const content = (
     <>
-      <div className="pointer-events-none absolute inset-0 bg-paper" />
-      <div className="relative flex h-full w-full flex-col">
-        <header
-          className={
-            embedded
-              ? "border-b border-line px-5 py-5"
-              : "border-b border-line px-4 py-4"
-          }
-        >
-          <div className="flex items-start justify-between gap-3">
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-[0.18em] text-accent">
-                {t.title}
-              </p>
-              <h2 className="mt-1 line-clamp-2 text-base font-semibold leading-6 text-ink">
-                {isCorpus ? essay?.title : `${t.over}: ${essay?.title}`}
-              </h2>
-              {embedded && isCorpus && (
-                <p className="mt-2 text-xs leading-5 text-muted">
-                  {t.indexed(essayCorpus.length)}
-                </p>
-              )}
-            </div>
-            <div className="flex shrink-0 gap-2">
-              <button
-                type="button"
-                onClick={handleNewChat}
-                className="grid h-9 w-9 place-items-center rounded-md border border-line bg-wash text-muted transition hover:border-accent/30 hover:text-ink"
-                aria-label={t.newChat}
-                title={t.newChat}
-                disabled={loading}
-              >
-                <RefreshCcw size={16} />
-              </button>
-              {!embedded && (
-                <button
-                  type="button"
-                  onClick={handleClose}
-                  className="grid h-9 w-9 place-items-center rounded-md border border-line bg-wash text-muted transition hover:border-red-300/35 hover:text-red-800"
-                  aria-label={t.close}
-                  title={t.close}
-                >
-                  <X size={17} />
-                </button>
-              )}
-            </div>
-          </div>
-
-          <div
-            className={
-              embedded
-                ? "mt-5 grid grid-cols-2 gap-1 rounded-md border border-line bg-surface p-1"
-                : "mt-4 grid grid-cols-2 gap-2 rounded-md border border-line bg-surface p-1"
-            }
+      <header className="dialogue-head">
+        <h2>Clarus</h2>
+        {isCorpus && <span>{t.indexed(essayCorpus.length)}</span>}
+        <div className="dialogue-tools">
+          <button
+            type="button"
+            aria-label={about ? t.back : t.about}
+            title={about ? t.back : t.about}
+            aria-expanded={about}
+            onClick={() => {
+              setAbout(!about);
+              setConfirmReset(false);
+            }}
           >
+            {about ? <ArrowUpLeft size={18} /> : <Info size={18} />}
+          </button>
+          <button
+            type="button"
+            title={t.newChat}
+            aria-label={t.newChat}
+            disabled={loading || (empty && !input)}
+            aria-expanded={confirmReset}
+            onClick={() => {
+              setAbout(false);
+              setConfirmReset(!confirmReset);
+            }}
+          >
+            <Plus size={20} />
+          </button>
+          {!embedded && (
             <button
               type="button"
-              onClick={() => setActiveTab("conversation")}
-              className={tabClass("conversation")}
+              onClick={onClose}
+              aria-label={t.close}
+              title={t.close}
             >
-              <MessageSquare size={14} />
-              {t.conversation}
+              <X size={20} />
             </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab("about")}
-              className={tabClass("about")}
-            >
-              <Info size={14} />
-              {t.about}
-            </button>
-          </div>
-        </header>
-
-        {activeTab === "conversation" ? (
-          <>
-            <div
-              className={
-                embedded
-                  ? "border-b border-line bg-wash px-5 py-3 text-xs leading-5 text-muted"
-                  : "border-b border-line bg-accent/10 px-4 py-3 text-xs leading-5 text-accent"
-              }
-            >
-              {isCorpus ? t.corpusNotice : t.notice}
-            </div>
-
-            <div
-              ref={conversationRef}
-              onScroll={(event) => {
-                const el = event.currentTarget;
-                followMessages.current =
-                  el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-              }}
-              role="log"
-              aria-label={t.conversation}
-              aria-live="polite"
-              className={
-                embedded
-                  ? "clarus-dialogue-field flex-1 overflow-y-auto px-5 py-6"
-                  : "flex-1 overflow-y-auto px-4 py-5"
-              }
-            >
-              <div className="space-y-3">
-                {messages.map((message, index) => (
-                  <div
-                    key={`${message.from}-${index}`}
-                    className={
-                      message.from === "user"
-                        ? "chat-message-user"
-                        : "chat-message-clarus"
-                    }
+          )}
+        </div>
+      </header>
+      {!isCorpus && <p className="dialogue-subject">{essay.title}</p>}
+      {confirmReset && (
+        <div className="dialogue-reset">
+          <span>{t.reset}</span>
+          <button type="button" onClick={() => setConfirmReset(false)}>
+            {t.cancel}
+          </button>
+          <button type="button" onClick={startOver}>
+            {t.newChat}
+          </button>
+        </div>
+      )}
+      {about && (
+        <section className="dialogue-info" tabIndex={0}>
+          <h3>{t.about}</h3>
+          <p>{t.scope}</p>
+          <p>{isCorpus ? t.temporary : t.saved}</p>
+          <p>{t.notice}</p>
+          <button
+            type="button"
+            onClick={() => {
+              setAbout(false);
+              requestAnimationFrame(() =>
+                inputRef.current?.focus({ preventScroll: true }),
+              );
+            }}
+          >
+            {t.back}
+          </button>
+        </section>
+      )}
+      <div className="dialogue-body" hidden={about}>
+        <div
+          className="dialogue-log"
+          role="log"
+          tabIndex={0}
+          aria-label={t.aria}
+          aria-busy={loading}
+          ref={conversationRef}
+          onScroll={(event) => {
+            const el = event.currentTarget;
+            setFollow(el.scrollHeight - el.scrollTop - el.clientHeight < 48);
+          }}
+        >
+          {empty && (
+            <div className="dialogue-welcome">
+              <h3>{isCorpus ? t.corpusIntro : t.intro}</h3>
+              {isCorpus ? (
+                <p>{t.corpusGuide}</p>
+              ) : (
+                t.starters.map((question) => (
+                  <button
+                    key={question}
+                    type="button"
+                    onClick={() => {
+                      setInput(question);
+                      inputRef.current.focus();
+                    }}
                   >
-                    {message.pending ? (
-                      <div>
-                        <TypingIndicator label={t.loading} />
-                        <p className="mt-2 text-xs text-muted">
-                          {message.text}
-                        </p>
-                      </div>
-                    ) : message.from === "clarus" ? (
-                      <MarkdownMessage>{message.text}</MarkdownMessage>
-                    ) : (
-                      String(message.text || "")
-                        .split("\n")
-                        .map((line, lineIndex) => (
-                          <p key={lineIndex} className="mb-2 last:mb-0">
-                            {line}
-                          </p>
-                        ))
-                    )}
-                  </div>
-                ))}
-                {loading && !messages.some((message) => message.pending) && (
-                  <div className="max-w-[88%] rounded-lg rounded-bl-sm border border-line bg-wash px-3 py-2.5">
-                    <TypingIndicator label={t.loading} />
-                  </div>
-                )}
-              </div>
+                    {question}
+                    <ArrowUpLeft size={16} aria-hidden="true" />
+                  </button>
+                ))
+              )}
             </div>
-
-            <form
-              onSubmit={handleSubmit}
-              className={
-                embedded
-                  ? "mt-auto border-t border-line bg-surface p-4"
-                  : "border-t border-line bg-surface p-4"
-              }
-            >
-              <div className="flex items-end gap-2 rounded-lg border border-line bg-surface p-1.5 shadow-none">
-                <textarea
-                  className="field min-h-12 max-h-36 resize-none border-0 bg-transparent focus:ring-0"
-                  value={input}
-                  onChange={(event) => setInput(event.target.value)}
-                  disabled={loading}
-                  placeholder={isCorpus ? t.corpusPlaceholder : t.placeholder}
-                  ref={inputRef}
-                  aria-label={isCorpus ? t.corpusPlaceholder : t.placeholder}
-                  onKeyDown={(event) => {
-                    if (
-                      event.key === "Enter" &&
-                      !event.shiftKey &&
-                      !event.nativeEvent.isComposing
-                    ) {
-                      event.preventDefault();
-                      event.currentTarget.form.requestSubmit();
-                    }
-                  }}
-                  rows={2}
-                />
-                <button
-                  type={loading ? "button" : "submit"}
-                  onClick={
-                    loading ? () => requestRef.current?.abort() : undefined
-                  }
-                  disabled={!loading && !input.trim()}
-                  className="grid h-12 w-12 shrink-0 place-items-center rounded-md bg-accent text-paper shadow-none transition hover:bg-ink disabled:cursor-not-allowed disabled:opacity-50"
-                  aria-label={loading ? t.stop : t.send}
-                  title={loading ? t.stop : t.send}
-                >
-                  {loading ? <Square size={16} /> : <Send size={18} />}
-                </button>
-              </div>
-              <p className="mt-2 text-[10px] text-muted">{t.inputHint}</p>
-            </form>
-          </>
-        ) : (
-          <div className="flex-1 overflow-y-auto px-5 py-6">
-            <h3 className="text-xl font-semibold text-ink">{t.aboutTitle}</h3>
-            <div className="mt-5 space-y-4 text-sm leading-7 text-muted">
-              {t.aboutBody.map((paragraph) => (
-                <p key={paragraph}>{paragraph}</p>
-              ))}
-            </div>
-          </div>
+          )}
+          {history.map((message, index) => (
+            <Message key={index} {...message} t={t} />
+          ))}
+          {turn && (
+            <>
+              <Message from="user" text={turn.question} t={t} />
+              {turn.answer && (
+                <Message from="clarus" text={turn.answer} t={t} />
+              )}
+              {turn.error && (
+                <div className="dialogue-interrupted">
+                  <span>{turn.error}</span>
+                  <button type="button" onClick={() => ask(turn.question)}>
+                    {t.retry}
+                  </button>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+        {!follow && (
+          <button
+            type="button"
+            className="dialogue-latest"
+            onClick={() => setFollow(true)}
+            aria-label={t.latest}
+            title={t.latest}
+          >
+            <ArrowDown size={18} />
+          </button>
         )}
+        <p
+          role="status"
+          className={loading && !turn.answer ? "dialogue-wait" : "sr-only"}
+        >
+          {loading && !turn.answer ? t.loading : ""}
+        </p>
+        <form
+          className="dialogue-form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!tooLong) ask(input.trim());
+          }}
+        >
+          <div className="dialogue-composer">
+            <textarea
+              value={input}
+              rows={1}
+              onChange={(event) => setInput(event.target.value)}
+              placeholder={isCorpus ? t.corpusPlaceholder : t.placeholder}
+              ref={inputRef}
+              aria-invalid={tooLong}
+              aria-label={isCorpus ? t.corpusPlaceholder : t.placeholder}
+              onKeyDown={(event) => {
+                if (
+                  event.key === "Enter" &&
+                  !event.shiftKey &&
+                  !event.nativeEvent.isComposing &&
+                  !loading
+                ) {
+                  event.preventDefault();
+                  event.currentTarget.form.requestSubmit();
+                }
+              }}
+            />
+            <button
+              type={loading ? "button" : "submit"}
+              onClick={loading ? () => requestRef.current?.abort() : undefined}
+              disabled={!loading && (!length || tooLong)}
+              aria-label={loading ? t.stop : t.send}
+              title={loading ? t.stop : t.send}
+            >
+              {loading ? (
+                <Square size={15} fill="currentColor" />
+              ) : (
+                <ArrowUp size={21} />
+              )}
+            </button>
+          </div>
+          {length >= QUESTION_LIMIT - 200 && (
+            <p className="dialogue-limit" role="status">
+              {tooLong && t.tooLong} {length} / {QUESTION_LIMIT}
+            </p>
+          )}
+          <p>{t.notice}</p>
+        </form>
       </div>
     </>
   );
 
   if (embedded) {
     return (
-      <section
-        className="clarus-chat-embed relative flex h-[calc(100vh-8rem)] min-h-[560px] max-h-[760px] w-full overflow-hidden rounded-lg border border-accent/30 bg-surface shadow-none backdrop-blur-xl"
-        aria-label={t.aria}
-      >
-        {chatContent}
+      <section className="dialogue dialogue-embedded" aria-label={t.aria}>
+        {content}
       </section>
     );
   }
-
   return (
-    <>
-      <button
-        type="button"
-        onClick={(event) => {
-          if (event.target === event.currentTarget) handleClose();
-        }}
-        className={
-          visible
-            ? "fixed inset-0 z-40 cursor-default bg-black/70 backdrop-blur-sm transition-opacity"
-            : "fixed inset-0 z-40 cursor-default bg-black/0 opacity-0 transition-opacity"
-        }
-        aria-label={t.close}
-      />
-
-      <aside
-        ref={panelRef}
-        role="dialog"
-        aria-modal="true"
-        className={
-          visible
-            ? "fixed right-0 top-0 z-50 h-full translate-x-0 border-l border-accent/30 bg-surface shadow-none backdrop-blur-xl transition-transform duration-200"
-            : "fixed right-0 top-0 z-50 h-full translate-x-full border-l border-accent/30 bg-surface shadow-none backdrop-blur-xl transition-transform duration-200"
-        }
-        style={{ width: PANEL_WIDTH, maxWidth: "100vw" }}
-        aria-label={t.aria}
-      >
-        {chatContent}
-      </aside>
-    </>
+    <dialog
+      className="dialogue dialogue-drawer"
+      ref={panelRef}
+      aria-label={t.aria}
+      onCancel={(event) => {
+        event.preventDefault();
+        onClose();
+      }}
+      onClick={(event) => {
+        if (
+          event.target === event.currentTarget &&
+          event.clientX < event.currentTarget.getBoundingClientRect().left
+        )
+          onClose();
+      }}
+    >
+      {content}
+    </dialog>
   );
 }

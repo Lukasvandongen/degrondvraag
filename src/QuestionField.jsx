@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Pause, Play } from "lucide-react";
+import { getPreference, savePreference } from "./library";
 
 // Design seed 7319. A question holds its shape, yields to a visitor, and reforms.
 // A local particle system: no global pointer replacement or animation dependency.
@@ -9,7 +10,7 @@ export default function QuestionField({ language }) {
   const canvasRef = useRef(null);
   const stageRef = useRef(null);
   const [paused, setPaused] = useState(() => {
-    const preference = sessionStorage.getItem("dgq:motion");
+    const preference = getPreference("dgq:motion", "sessionStorage");
     return preference
       ? preference === "paused"
       : window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -30,6 +31,8 @@ export default function QuestionField({ language }) {
     let visible = true;
     let last = 0;
     let elapsed = 0;
+    let pulse = null;
+    let scale = 1;
     let randomState = SEED;
     const random = () => {
       randomState = (Math.imul(randomState, 1664525) + 1013904223) >>> 0;
@@ -43,27 +46,53 @@ export default function QuestionField({ language }) {
       last = time;
       if (animate) elapsed += delta * 0.008;
       context.clearRect(0, 0, width, height);
+      // A travelling wave emanates from the tap. Integrate the return as a
+      // damped spring, keeping motion consistent across refresh rates.
+      const wave = pulse && (time - pulse.start) * 0.68;
+      if (wave > width + height) pulse = null;
+      const radius = Math.max(70, 105 * scale);
+      const damping = Math.pow(0.79, delta);
+      context.fillStyle = "#f4f4f1";
       for (const point of particles) {
-        const drift = animate ? Math.sin(elapsed + point.phase) * 1.8 : 0;
-        let targetX = point.homeX + drift;
-        let targetY =
-          point.homeY +
-          (animate ? Math.cos(elapsed * 0.7 + point.phase) * 1.3 : 0);
-        const dx = point.homeX - pointer.x;
-        const dy = point.homeY - pointer.y;
-        const distance = Math.hypot(dx, dy);
-        if (animate && pointer.active && distance < 115) {
-          const force = (1 - distance / 115) ** 2 * 80;
-          targetX += (dx / (distance || 1)) * force;
-          targetY += (dy / (distance || 1)) * force;
+        const { homeX, homeY, phase, airy } = point;
+        const drift = animate ? Math.sin(elapsed + phase) : 0;
+        let x = homeX + drift * (airy ? 8 : 1.5) * scale;
+        let y =
+          homeY +
+          (animate
+            ? Math.cos(elapsed * 0.7 + phase) * (airy ? 9 : 1.5) * scale
+            : 0);
+        let light = 0;
+        if (animate && pointer.active) {
+          const dx = x - pointer.x;
+          const dy = y - pointer.y;
+          const distance = Math.sqrt(dx * dx + dy * dy) || 1;
+          if (distance < radius) {
+            const push =
+              ((1 - distance / radius) ** 2 * radius * 0.74) / distance;
+            x += (dx - dy * 0.4) * push;
+            y += (dy + dx * 0.4) * push;
+            light = 0.28 * (1 - distance / radius);
+          }
         }
-        const ease = animate ? 1 - Math.pow(0.87, delta) : 1;
-        point.x += (targetX - point.x) * ease;
-        point.y += (targetY - point.y) * ease;
-        const shimmer = animate
-          ? Math.sin(elapsed * 0.8 + point.phase) * 0.12
-          : 0;
-        context.fillStyle = `rgba(225,225,225,${point.alpha + shimmer})`;
+        if (pulse) {
+          const dx = homeX - pulse.x;
+          const dy = homeY - pulse.y;
+          const distance = Math.sqrt(dx * dx + dy * dy) || 1;
+          const energy = Math.max(0, 1 - Math.abs(wave - distance) / 55);
+          const push = (energy * 34 * scale) / distance;
+          x += dx * push;
+          y += dy * push;
+          light += energy * 0.5;
+        }
+        point.vx = (point.vx + (x - point.x) * 0.052 * delta) * damping;
+        point.vy = (point.vy + (y - point.y) * 0.052 * delta) * damping;
+        point.x += point.vx * delta;
+        point.y += point.vy * delta;
+        context.globalAlpha = Math.min(
+          1,
+          point.alpha * (1 + drift * 0.19) + light,
+        );
         context.beginPath();
         context.arc(point.x, point.y, point.size, 0, Math.PI * 2);
         context.fill();
@@ -108,31 +137,48 @@ export default function QuestionField({ language }) {
       ink.fillStyle = "white";
       ink.fillRect(173, 347, 53, 53);
       const pixels = ink.getImageData(0, 0, 400, 440).data;
-      const scale = Math.min(width / 420, height / 460);
-      for (let y = 0; y < 440; y += 5) {
-        for (let x = 0; x < 400; x += 5) {
+      scale = Math.min(width / 395, height / 475);
+      // A fine core and a sparse outer cloud give the glyph a soft edge,
+      // including when the visitor prefers a completely static rendering.
+      const step = width < 240 ? 7 : 4;
+      for (let y = 0; y < 440; y += step) {
+        for (let x = 0; x < 400; x += step) {
           if (pixels[(y * 400 + x) * 4 + 3] < 128) continue;
-          const homeX = width / 2 + (x - 200) * scale;
-          const homeY = height / 2 + (y - 220) * scale;
+          const airy = random() < 0.18;
+          const spread = airy ? 14 + random() ** 2 * 83 : 1.6;
+          const homeX =
+            width / 2 + (x - 196 + (random() - 0.5) * spread * 2) * scale;
+          const homeY =
+            height / 2 + (y - 220 + (random() - 0.5) * spread * 2) * scale;
+          const light = 0.78 + 0.22 * Math.cos((x + y) / 51);
           particles.push({
             homeX,
             homeY,
             x: homeX,
             y: homeY,
+            vx: 0,
+            vy: 0,
             phase: random() * Math.PI * 2,
-            alpha: 0.3 + random() * 0.55,
-            size: (0.65 + random() * 0.65) * Math.max(scale, 0.75),
+            airy,
+            alpha: airy
+              ? 0.1 + random() * 0.42
+              : (0.38 + random() * 0.62) * light,
+            size: (0.56 + random() * 0.84) * Math.max(scale, 0.86),
           });
         }
       }
       schedule();
     };
-    const move = (event) => {
-      if (!fine.matches) return;
+    const position = (event) => {
       const bounds = stage.getBoundingClientRect();
-      pointer.x = event.clientX - bounds.left;
-      pointer.y = event.clientY - bounds.top;
-      pointer.active = true;
+      return { x: event.clientX - bounds.left, y: event.clientY - bounds.top };
+    };
+    const move = (event) => {
+      if (!paused && fine.matches && event.pointerType !== "touch")
+        Object.assign(pointer, position(event), { active: true });
+    };
+    const ripple = (event) => {
+      if (!paused) pulse = { ...position(event), start: performance.now() };
     };
     const leave = () => {
       pointer.active = false;
@@ -146,9 +192,11 @@ export default function QuestionField({ language }) {
     intersection.observe(stage);
     stage.addEventListener("pointermove", move, { passive: true });
     stage.addEventListener("pointerleave", leave);
+    canvas.addEventListener("click", ripple);
     document.addEventListener("visibilitychange", schedule);
     const preferenceChanged = () => {
-      if (!sessionStorage.getItem("dgq:motion")) setPaused(motion.matches);
+      if (!getPreference("dgq:motion", "sessionStorage"))
+        setPaused(motion.matches);
     };
     motion.addEventListener("change", preferenceChanged);
     resize();
@@ -158,6 +206,7 @@ export default function QuestionField({ language }) {
       intersection.disconnect();
       stage.removeEventListener("pointermove", move);
       stage.removeEventListener("pointerleave", leave);
+      canvas.removeEventListener("click", ripple);
       document.removeEventListener("visibilitychange", schedule);
       motion.removeEventListener("change", preferenceChanged);
     };
@@ -166,13 +215,14 @@ export default function QuestionField({ language }) {
   return (
     <div className="question-field" ref={stageRef}>
       <canvas ref={canvasRef} aria-hidden="true" />
-      <span className="question-hint" aria-hidden="true">
-        {language === "nl" ? "Raak de vraag aan." : "Touch the question."}
-      </span>
       <button
         className="motion-control"
         onClick={() => {
-          sessionStorage.setItem("dgq:motion", paused ? "enabled" : "paused");
+          savePreference(
+            "dgq:motion",
+            paused ? "enabled" : "paused",
+            "sessionStorage",
+          );
           setPaused(!paused);
         }}
         aria-label={

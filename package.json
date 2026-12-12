@@ -7,10 +7,12 @@
     "dev": "vite",
     "build": "vite build",
     "lint": "eslint .",
+    "test": "node --test tests/library.test.js",
     "preview": "vite preview",
     "tailwind:init": "tailwindcss init -p"
   },
   "dependencies": {
+    "@fontsource-variable/manrope": "^5.3.2",
     "@tiptap/extension-image": "^2.27.2",
     "@tiptap/extension-link": "^2.24.2",
     "@tiptap/extension-placeholder": "^2.24.2",

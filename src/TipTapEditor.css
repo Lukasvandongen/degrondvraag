@@ -1,0 +1,105 @@
+.manuscript-editor {
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--paper);
+}
+.manuscript-editor:focus-within {
+  border-color: var(--muted);
+}
+.manuscript-editor .writer-tools {
+  position: sticky;
+  top: var(--header-height, 88px);
+  z-index: 3;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+.manuscript-editor .writer-buttons {
+  display: flex;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  gap: 2px;
+  padding: 6px;
+}
+.manuscript-editor .writer-buttons button {
+  display: grid;
+  flex: 0 0 36px;
+  height: 36px;
+  place-items: center;
+  border-radius: 3px;
+  color: var(--muted);
+  outline-offset: -2px;
+}
+.manuscript-editor .writer-buttons button.writer-break {
+  margin-left: 8px;
+}
+.manuscript-editor
+  .writer-buttons
+  button:is(:hover, [aria-expanded="true"], [aria-pressed="true"]):enabled,
+.manuscript-editor .writer-address button:hover {
+  background: var(--line);
+  color: var(--ink);
+}
+.manuscript-editor button:disabled {
+  opacity: 0.45;
+}
+.manuscript-editor .writer-address,
+.manuscript-editor .writer-media {
+  padding: 12px;
+  border-top: 1px solid var(--line);
+  max-height: 36dvh;
+  overflow-y: auto;
+  font-size: 13px;
+}
+.manuscript-editor .writer-address {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.manuscript-editor .writer-address label {
+  flex: 1 1 190px;
+}
+.manuscript-editor .writer-address input {
+  margin-top: 6px;
+  padding-block: 9px;
+}
+.manuscript-editor .writer-address button {
+  min-height: 40px;
+  padding-inline: 8px;
+}
+.manuscript-editor .writer-page {
+  padding: clamp(16px, 2vw, 32px);
+  color: var(--ink);
+  line-height: 1.9;
+  min-height: min(60dvh, 500px);
+  overflow-wrap: anywhere;
+  outline: none;
+}
+.manuscript-editor .writer-page .is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  height: 0;
+  float: left;
+  pointer-events: none;
+  color: var(--muted);
+}
+.manuscript-editor img.ProseMirror-selectednode {
+  outline: 1px solid var(--ink);
+  outline-offset: 4px;
+}
+@media (max-width: 767px) {
+  .manuscript-editor .writer-tools {
+    top: var(--header-height, 70px);
+  }
+  .manuscript-editor .writer-buttons button {
+    flex-basis: 42px;
+    height: 42px;
+  }
+  .manuscript-editor .field {
+    font-size: 16px;
+  }
+}
+@media (max-height: 480px) {
+  .manuscript-editor .writer-tools {
+    position: static;
+  }
+}

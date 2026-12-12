@@ -8,19 +8,24 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
     <link rel="manifest" href="/site.webmanifest" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="preload"
+      href="/node_modules/@fontsource-variable/manrope/files/manrope-latin-wght-normal.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#0b0b0b" />
     <meta
       name="description"
-      content="Een sober essayarchief voor vragen over geloof, moraal en bestaan die traag en precies onderzocht moeten worden."
+      content="Persoonlijke essays over geloof, moraal en bestaan. Wat nemen we voor waar aan en waarom?"
     />
     <meta property="og:site_name" content="degrondvraag" />
     <meta property="og:title" content="degrondvraag" />
     <meta
       property="og:description"
-      content="Een sober essayarchief voor vragen over geloof, moraal en bestaan die traag en precies onderzocht moeten worden."
+      content="Persoonlijke essays over geloof, moraal en bestaan. Wat nemen we voor waar aan en waarom?"
     />
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://degrondvraag.com/" />
@@ -28,13 +33,14 @@
     <meta name="twitter:title" content="degrondvraag" />
     <meta
       name="twitter:description"
-      content="Een sober essayarchief voor vragen over geloof, moraal en bestaan die traag en precies onderzocht moeten worden."
+      content="Persoonlijke essays over geloof, moraal en bestaan. Wat nemen we voor waar aan en waarom?"
     />
     <link rel="canonical" href="https://degrondvraag.com/" />
     <title>degrondvraag</title>
   </head>
-  <body>
+  <body style="background: #0b0b0b">
     <div id="root"></div>
+    <noscript>Schakel JavaScript in om de essays te lezen.</noscript>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>

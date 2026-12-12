@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { mergeAttributes } from "@tiptap/core";
 import Image from "@tiptap/extension-image";
+import Link from "@tiptap/extension-link";
+import Placeholder from "@tiptap/extension-placeholder";
 import { EditorContent, useEditor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import Underline from "@tiptap/extension-underline";
+import "./TipTapEditor.css";
 import {
   AlignCenter,
   AlignLeft,
@@ -14,18 +17,34 @@ import {
   Heading2,
   ImagePlus,
   Italic,
-  Link,
+  Image as ImageIcon,
+  Link as LinkIcon,
   List,
   ListOrdered,
   Maximize2,
   Pilcrow,
+  Quote,
+  Redo2,
   SlidersHorizontal,
   Type,
+  Undo2,
   Underline as UnderlineIcon,
 } from "lucide-react";
 
 const editorCopy = {
   nl: {
+    body: "Tekst van het essay",
+    toolbar: "Tekstopmaak",
+    placeholder: "Begin hier met schrijven…",
+    undo: "Ongedaan maken",
+    redo: "Opnieuw uitvoeren",
+    quote: "Citaat",
+    link: "Link bewerken",
+    removeLink: "Link verwijderen",
+    apply: "Toepassen",
+    cancel: "Annuleren",
+    invalidUrl: "Vul een geldig webadres in.",
+    align: "Uitlijning",
     bold: "Vet",
     italic: "Cursief",
     underline: "Onderstrepen",
@@ -33,33 +52,42 @@ const editorCopy = {
     h2: "Kop 2",
     bullet: "Lijst",
     ordered: "Genummerde lijst",
-    paragraph: "Paragraaf",
+    paragraph: "Alinea",
     upload: "Afbeelding uploaden",
     url: "Afbeelding via URL",
-    urlPrompt: "Plak de afbeeldings-URL",
-    uploading: "Afbeelding uploaden...",
+    uploading: "Afbeelding uploaden…",
     uploadError: "Afbeelding uploaden is mislukt.",
     mediaPanel: "Afbeelding bewerken",
-    mediaHint:
-      "Selecteer een afbeelding in de tekst om formaat, vorm en plaatsing te wijzigen.",
     width: "Breedte",
-    height: "Hoogte",
-    heightAuto: "0 is auto",
+    height: "Hoogte (px)",
+    heightAuto: "Automatisch",
     shape: "Vorm",
     objectFit: "Vulling",
-    alt: "Alt tekst",
+    alt: "Alternatieve tekst",
     caption: "Bijschrift of bron",
     insertCaption: "Bijschrift invoegen",
     alignLeft: "Links",
     alignCenter: "Midden",
     alignRight: "Rechts",
-    rectangle: "Strak",
-    rounded: "Rond",
-    circle: "Cirkel",
+    rectangle: "Rechthoek",
+    rounded: "Afgerond",
+    circle: "Ovaal",
     contain: "Passend",
     cover: "Vullend",
   },
   en: {
+    body: "Essay text",
+    toolbar: "Text formatting",
+    placeholder: "Start writing here…",
+    undo: "Undo",
+    redo: "Redo",
+    quote: "Quote",
+    link: "Edit link",
+    removeLink: "Remove link",
+    apply: "Apply",
+    cancel: "Cancel",
+    invalidUrl: "Enter a valid web address.",
+    align: "Alignment",
     bold: "Bold",
     italic: "Italic",
     underline: "Underline",
@@ -70,15 +98,12 @@ const editorCopy = {
     paragraph: "Paragraph",
     upload: "Upload image",
     url: "Image from URL",
-    urlPrompt: "Paste the image URL",
-    uploading: "Uploading image...",
+    uploading: "Uploading image…",
     uploadError: "Image upload failed.",
     mediaPanel: "Edit image",
-    mediaHint:
-      "Select an image in the text to adjust size, shape and placement.",
     width: "Width",
-    height: "Height",
-    heightAuto: "0 is auto",
+    height: "Height (px)",
+    heightAuto: "Automatic",
     shape: "Shape",
     objectFit: "Fit",
     alt: "Alt text",
@@ -89,11 +114,18 @@ const editorCopy = {
     alignRight: "Right",
     rectangle: "Sharp",
     rounded: "Rounded",
-    circle: "Circle",
+    circle: "Oval",
     contain: "Contain",
     cover: "Cover",
   },
 };
+
+// Older manuscripts stored the image controls only in the inline style.
+function imageLength(element, name) {
+  const length = element.style[name] || element.getAttribute(name);
+  if (!length) return null;
+  return /^\d+$/.test(length) ? length + "px" : length;
+}
 
 const EditableImage = Image.extend({
   addAttributes() {
@@ -107,18 +139,29 @@ const EditableImage = Image.extend({
       },
       width: {
         default: "100%",
+        parseHTML: (element) => imageLength(element, "width"),
       },
       height: {
         default: "auto",
+        parseHTML: (element) => imageLength(element, "height"),
       },
       align: {
         default: "center",
+        parseHTML: ({ style }) => {
+          if (style.marginLeft === "auto" && style.marginRight !== "auto")
+            return "right";
+          if (style.marginRight === "auto" && style.marginLeft !== "auto")
+            return "left";
+          return "center";
+        },
       },
       radius: {
         default: "8px",
+        parseHTML: (element) => element.style.borderRadius || null,
       },
       objectFit: {
         default: "cover",
+        parseHTML: (element) => element.style.objectFit || null,
       },
     };
   },
@@ -153,7 +196,20 @@ const EditableImage = Image.extend({
 function getToolbarItems(t) {
   return [
     {
+      name: t.undo,
+      icon: Undo2,
+      action: (editor) => editor.chain().focus().undo().run(),
+      disabled: (editor) => !editor.can().undo(),
+    },
+    {
+      name: t.redo,
+      icon: Redo2,
+      action: (editor) => editor.chain().focus().redo().run(),
+      disabled: (editor) => !editor.can().redo(),
+    },
+    {
       name: t.bold,
+      divider: true,
       icon: Bold,
       action: (editor) => editor.chain().focus().toggleBold().run(),
       active: "bold",
@@ -172,6 +228,7 @@ function getToolbarItems(t) {
     },
     {
       name: t.h1,
+      divider: true,
       icon: Heading1,
       action: (editor) =>
         editor.chain().focus().toggleHeading({ level: 1 }).run(),
@@ -183,6 +240,12 @@ function getToolbarItems(t) {
       action: (editor) =>
         editor.chain().focus().toggleHeading({ level: 2 }).run(),
       isActive: (editor) => editor.isActive("heading", { level: 2 }),
+    },
+    {
+      name: t.quote,
+      icon: Quote,
+      action: (editor) => editor.chain().focus().toggleBlockquote().run(),
+      active: "blockquote",
     },
     {
       name: t.bullet,
@@ -205,56 +268,76 @@ function getToolbarItems(t) {
   ];
 }
 
-function escapeHTML(value = "") {
-  return value
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#039;");
+const extensions = [
+  StarterKit,
+  Underline,
+  Link.configure({ openOnClick: false, defaultProtocol: "https" }),
+  Placeholder.configure({
+    placeholder: ({ editor }) =>
+      editorCopy[editor.options.editorProps.attributes.lang]?.placeholder ||
+      editorCopy.nl.placeholder,
+  }),
+  EditableImage.configure({ inline: false, allowBase64: false }),
+];
+
+function editorUrl(input, image) {
+  const address = input.trim();
+  if (!address) return null;
+  if (!image && /^(#|\/(?!\/))/.test(address)) return address;
+  try {
+    const url = new URL(
+      /^[a-z][a-z\d+.-]*:/i.test(address) ? address : "https://" + address,
+    );
+    if (url.protocol === "https:" || url.protocol === "http:") return url.href;
+    if (!image && url.protocol === "mailto:" && url.pathname) return url.href;
+  } catch {
+    return null;
+  }
+  return null;
 }
 
 export default function TipTapEditor({
   value,
   onChange,
   language = "nl",
+  contentLanguage = language,
   onUploadImage,
+  onUploadingChange,
 }) {
   const t = editorCopy[language] || editorCopy.nl;
   const fileInputRef = useRef(null);
+  const urlInputRef = useRef(null);
+  const pendingUpload = useRef(null);
   const lastEmittedValue = useRef(value || "");
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState("");
-  const [selectedImage, setSelectedImage] = useState(null);
+  const [urlMode, setUrlMode] = useState(null);
+  const [invalidUrl, setInvalidUrl] = useState(false);
 
   const editor = useEditor({
-    extensions: [
-      StarterKit,
-      Underline,
-      EditableImage.configure({ inline: false, allowBase64: false }),
-    ],
+    extensions,
     content: value || "",
+    onTransaction({ transaction }) {
+      // Keep the intended insertion point while the author carries on writing.
+      if (pendingUpload.current && transaction.docChanged) {
+        const anchor = pendingUpload.current;
+        anchor.position = transaction.mapping.map(anchor.position, -1);
+      }
+    },
     onUpdate({ editor: activeEditor }) {
       const html = activeEditor.getHTML();
       lastEmittedValue.current = html;
       onChange(html);
-      setSelectedImage(
-        activeEditor.isActive("image")
-          ? activeEditor.getAttributes("image")
-          : null,
-      );
-    },
-    onSelectionUpdate({ editor: activeEditor }) {
-      setSelectedImage(
-        activeEditor.isActive("image")
-          ? activeEditor.getAttributes("image")
-          : null,
-      );
     },
     editorProps: {
       attributes: {
         class:
-          "prose prose-editorial min-h-[360px] max-w-none rounded-lg border border-line bg-surface p-4 text-base text-ink outline-none prose-headings:text-ink prose-a:text-accent prose-img:my-6 focus:border-accent/30",
+          "writer-page prose prose-editorial max-w-none prose-headings:text-ink prose-a:text-accent",
+        lang: contentLanguage,
+        role: "textbox",
+        "aria-label": t.body,
+        "aria-multiline": "true",
+        spellcheck: "true",
       },
     },
   });
@@ -263,71 +346,120 @@ export default function TipTapEditor({
     if (!editor) return;
     const nextValue = value || "";
     if (nextValue === lastEmittedValue.current) return;
+    lastEmittedValue.current = nextValue;
     if (editor.getHTML() !== nextValue) {
-      editor.commands.setContent(nextValue, false);
-      lastEmittedValue.current = nextValue;
+      if (pendingUpload.current) pendingUpload.current.cancelled = true;
+      editor
+        .chain()
+        .setContent(nextValue, false)
+        .setMeta("addToHistory", false)
+        .run();
+      setUrlMode(null);
     }
   }, [editor, value]);
 
-  const insertImage = (src, name = "") => {
-    editor
-      ?.chain()
-      .focus()
-      .insertContent({
-        type: "image",
-        attrs: {
-          src,
-          alt: name,
-          title: "",
-          width: "100%",
-          height: "auto",
-          align: "center",
-          radius: "8px",
-          objectFit: "cover",
-        },
-      })
-      .run();
-  };
+  useEffect(
+    () => () => {
+      pendingUpload.current?.notify?.(false);
+      pendingUpload.current = null;
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (!urlMode) return;
+    urlInputRef.current?.focus();
+    urlInputRef.current?.select();
+  }, [urlMode]);
 
   const handleUpload = async (event) => {
     const file = event.target.files?.[0];
     event.target.value = "";
-    if (!file || !editor) return;
+    if (!file || !onUploadImage || !editor || pendingUpload.current) return;
 
+    const anchor = {
+      position: editor.state.selection.to,
+      notify: onUploadingChange,
+    };
+    pendingUpload.current = anchor;
     try {
       setUploading(true);
+      anchor.notify?.(true);
       setUploadError("");
-      const url = onUploadImage
-        ? await onUploadImage(file)
-        : URL.createObjectURL(file);
-      insertImage(url, file.name);
-    } catch (err) {
-      console.error("Image upload failed:", err);
-      setUploadError(t.uploadError);
+      const url = await onUploadImage(file);
+      if (
+        pendingUpload.current !== anchor ||
+        anchor.cancelled ||
+        editor.isDestroyed
+      )
+        return;
+      editor.commands.insertContentAt(
+        anchor.position,
+        { type: "image", attrs: { src: url } },
+        { updateSelection: !editor.isFocused },
+      );
+    } catch {
+      if (pendingUpload.current === anchor && !anchor.cancelled)
+        setUploadError(t.uploadError);
     } finally {
-      setUploading(false);
+      if (pendingUpload.current === anchor) {
+        pendingUpload.current = null;
+        anchor.notify?.(false);
+        setUploading(false);
+      }
     }
   };
 
-  const insertImageUrl = () => {
-    const url = window.prompt(t.urlPrompt);
-    if (url) insertImage(url.trim());
+  const toggleAddress = (mode) => {
+    setInvalidUrl(false);
+    setUrlMode(mode === urlMode ? null : mode);
   };
 
+  const applyAddress = () => {
+    const href = editorUrl(urlInputRef.current.value, urlMode === "image");
+    if (!href) {
+      setInvalidUrl(true);
+      urlInputRef.current.focus();
+      return;
+    }
+    const chain = editor.chain().focus();
+    if (urlMode === "image") {
+      chain.setImage({ src: href });
+    } else if (editor.state.selection.empty && !editor.isActive("link")) {
+      chain.insertContent({
+        type: "text",
+        text: href,
+        marks: [{ type: "link", attrs: { href } }],
+      });
+    } else {
+      chain.extendMarkRange("link").setLink({ href });
+    }
+    chain.run();
+    setUrlMode(null);
+  };
+
+  const selection = editor?.state.selection;
+  const selectedImage =
+    selection?.node?.type.name === "image" ? selection.node.attrs : null;
   const updateImage = (attrs) => {
-    editor?.chain().focus().updateAttributes("image", attrs).run();
-    setSelectedImage((current) => ({ ...(current || {}), ...attrs }));
+    // Keep focus on the current form control while editing the selected node.
+    editor
+      .chain()
+      .updateAttributes("image", attrs)
+      .setNodeSelection(selection.from)
+      .run();
   };
 
   const insertCaption = () => {
     const caption = selectedImage?.title?.trim();
     if (!caption) return;
-    const insertAt = editor?.state.selection.to;
     editor
-      ?.chain()
+      .chain()
       .focus()
-      .setTextSelection(insertAt)
-      .insertContent(`<p><em>${escapeHTML(caption)}</em></p>`)
+      .insertContentAt(selection.to, {
+        type: "paragraph",
+        content: [{ type: "text", marks: [{ type: "italic" }], text: caption }],
+      })
       .run();
   };
 
@@ -338,201 +470,314 @@ export default function TipTapEditor({
   }
 
   return (
-    <div>
-      <div className="mb-2 flex flex-wrap gap-2 rounded-lg border border-line bg-surface p-2">
-        {getToolbarItems(t).map((item) => {
-          const Icon = item.icon;
-          const active = item.isActive
-            ? item.isActive(editor)
-            : editor.isActive(item.active);
-          return (
+    <div
+      className="manuscript-editor"
+      onKeyDown={(event) => {
+        if (event.nativeEvent.isComposing) return;
+        if (event.key === "Escape" && urlMode) {
+          event.preventDefault();
+          setUrlMode(null);
+          editor.commands.focus();
+        } else if (
+          event.key === "Enter" &&
+          event.target instanceof HTMLInputElement
+        ) {
+          // Inputs belong to the outer save form. Enter only confirms this control.
+          event.preventDefault();
+          if (event.target === urlInputRef.current) applyAddress();
+          else editor.commands.focus();
+        } else if (
+          event.key.toLowerCase() === "k" &&
+          (event.ctrlKey || event.metaKey) &&
+          !selectedImage
+        ) {
+          event.preventDefault();
+          toggleAddress("link");
+        }
+      }}
+    >
+      <div className="writer-tools">
+        <div className="writer-buttons" role="group" aria-label={t.toolbar}>
+          {getToolbarItems(t).map((item) => {
+            const Icon = item.icon;
+            const active = item.isActive
+              ? item.isActive(editor)
+              : item.active && editor.isActive(item.active);
+            return (
+              <button
+                key={item.name}
+                type="button"
+                onClick={() => {
+                  setUrlMode(null);
+                  item.action(editor);
+                }}
+                className={item.divider ? "writer-break" : undefined}
+                disabled={item.disabled?.(editor)}
+                aria-pressed={active}
+                aria-label={item.name}
+                title={item.name}
+              >
+                <Icon size={17} />
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            className="writer-break"
+            onClick={() => toggleAddress("link")}
+            disabled={Boolean(selectedImage)}
+            aria-expanded={urlMode === "link"}
+            aria-label={t.link}
+            aria-keyshortcuts="Control+k Meta+k"
+            title={t.link}
+          >
+            <LinkIcon size={17} />
+          </button>
+          {onUploadImage && (
             <button
-              key={item.name}
               type="button"
-              onClick={() => item.action(editor)}
-              className={`grid h-9 w-9 place-items-center rounded-md border transition ${
-                active
-                  ? "border-accent/30 bg-accent/10 text-accent"
-                  : "border-line bg-wash text-muted hover:border-accent/30 hover:text-ink"
-              }`}
-              aria-label={item.name}
-              title={item.name}
+              onClick={() => {
+                setUrlMode(null);
+                fileInputRef.current?.click();
+              }}
+              disabled={uploading}
+              aria-label={t.upload}
+              title={t.upload}
             >
-              <Icon size={17} />
+              <ImagePlus size={17} />
             </button>
-          );
-        })}
-        <span className="mx-1 h-9 w-px bg-wash" />
-        <button
-          type="button"
-          onClick={() => fileInputRef.current?.click()}
-          className="inline-flex h-9 items-center gap-2 rounded-md border border-line bg-wash px-3 text-sm text-muted transition hover:border-accent/30 hover:text-ink"
-          disabled={uploading}
-        >
-          <ImagePlus size={16} />
-          {uploading ? t.uploading : t.upload}
-        </button>
-        <button
-          type="button"
-          onClick={insertImageUrl}
-          className="inline-flex h-9 items-center gap-2 rounded-md border border-line bg-wash px-3 text-sm text-muted transition hover:border-accent/30 hover:text-ink"
-        >
-          <Link size={15} />
-          {t.url}
-        </button>
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept="image/*"
-          className="hidden"
-          onChange={handleUpload}
-        />
-      </div>
-
-      {uploadError && (
-        <p className="mb-2 rounded-md border border-red-300/20 bg-red-300/10 px-3 py-2 text-sm text-red-300">
-          {uploadError}
-        </p>
-      )}
-
-      <div className="mb-2 rounded-lg border border-line bg-surface p-3">
-        <div className="mb-3 flex items-center gap-2 text-sm font-medium text-ink">
-          <SlidersHorizontal size={16} />
-          {t.mediaPanel}
+          )}
+          <button
+            type="button"
+            onClick={() => toggleAddress("image")}
+            aria-expanded={urlMode === "image"}
+            aria-label={t.url}
+            title={t.url}
+          >
+            <ImageIcon size={17} />
+          </button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/*"
+            className="hidden"
+            onChange={handleUpload}
+          />
         </div>
-        {selectedImage ? (
-          <div className="grid gap-3 lg:grid-cols-12">
-            <label className="space-y-1 lg:col-span-3">
-              <span className="flex items-center gap-1 text-xs text-muted">
-                <Maximize2 size={13} />
-                {t.width}
-              </span>
+
+        {urlMode && (
+          <div className="writer-address">
+            <label>
+              <span>{urlMode === "image" ? t.url : t.link}</span>
               <input
-                type="range"
-                min="20"
-                max="100"
-                step="5"
-                value={Number.parseInt(selectedImage.width, 10) || 100}
-                onChange={(event) =>
-                  updateImage({ width: `${event.target.value}%` })
+                key={urlMode}
+                ref={urlInputRef}
+                className="field"
+                type="text"
+                inputMode="url"
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="https://"
+                defaultValue={
+                  urlMode === "link"
+                    ? editor.getAttributes("link").href || ""
+                    : ""
                 }
-                className="w-full accent-sky-300"
+                aria-invalid={invalidUrl}
+                onChange={() => setInvalidUrl(false)}
               />
             </label>
-            <label className="space-y-1 lg:col-span-2">
-              <span className="text-xs text-muted">{t.height}</span>
-              <input
-                type="number"
-                min="0"
-                max="1400"
-                value={
-                  selectedImage.height === "auto"
-                    ? 0
-                    : Number.parseInt(selectedImage.height, 10) || 0
-                }
-                onChange={(event) =>
-                  updateImage({
-                    height:
-                      Number(event.target.value) <= 0
-                        ? "auto"
-                        : `${event.target.value}px`,
-                  })
-                }
-                className="field py-2"
-                title={t.heightAuto}
-              />
-            </label>
-            <label className="space-y-1 lg:col-span-2">
-              <span className="flex items-center gap-1 text-xs text-muted">
-                <Circle size={12} />
-                {t.shape}
-              </span>
-              <select
-                className="field py-2"
-                value={selectedImage.radius || "8px"}
-                onChange={(event) =>
-                  updateImage({ radius: event.target.value })
-                }
+            <button type="button" onClick={applyAddress}>
+              {t.apply}
+            </button>
+            {urlMode === "link" && editor.isActive("link") && (
+              <button
+                type="button"
+                onClick={() => {
+                  editor
+                    .chain()
+                    .focus()
+                    .extendMarkRange("link")
+                    .unsetLink()
+                    .run();
+                  setUrlMode(null);
+                }}
               >
-                <option value="0px">{t.rectangle}</option>
-                <option value="8px">{t.rounded}</option>
-                <option value="999px">{t.circle}</option>
-              </select>
-            </label>
-            <label className="space-y-1 lg:col-span-2">
-              <span className="text-xs text-muted">{t.objectFit}</span>
-              <select
-                className="field py-2"
-                value={selectedImage.objectFit || "cover"}
-                onChange={(event) =>
-                  updateImage({ objectFit: event.target.value })
-                }
-              >
-                <option value="cover">{t.cover}</option>
-                <option value="contain">{t.contain}</option>
-              </select>
-            </label>
-            <div className="space-y-1 lg:col-span-3">
-              <span className="text-xs text-muted">{t.alignCenter}</span>
-              <div className="flex gap-2">
-                {[
-                  { value: "left", icon: AlignLeft, label: t.alignLeft },
-                  { value: "center", icon: AlignCenter, label: t.alignCenter },
-                  { value: "right", icon: AlignRight, label: t.alignRight },
-                ].map((option) => {
-                  const Icon = option.icon;
-                  return (
-                    <button
-                      key={option.value}
-                      type="button"
-                      onClick={() => updateImage({ align: option.value })}
-                      className={`grid h-10 flex-1 place-items-center rounded-md border transition ${
-                        selectedImage.align === option.value
-                          ? "border-accent/30 bg-accent/10 text-accent"
-                          : "border-line bg-wash text-muted hover:border-accent/30"
-                      }`}
-                      aria-label={option.label}
-                      title={option.label}
-                    >
-                      <Icon size={16} />
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-            <label className="space-y-1 lg:col-span-5">
-              <span className="flex items-center gap-1 text-xs text-muted">
-                <Type size={12} />
-                {t.alt}
-              </span>
-              <input
-                className="field py-2"
-                value={selectedImage.alt || ""}
-                onChange={(event) => updateImage({ alt: event.target.value })}
-              />
-            </label>
-            <label className="space-y-1 lg:col-span-5">
-              <span className="text-xs text-muted">{t.caption}</span>
-              <input
-                className="field py-2"
-                value={selectedImage.title || ""}
-                onChange={(event) => updateImage({ title: event.target.value })}
-              />
-            </label>
+                {t.removeLink}
+              </button>
+            )}
             <button
               type="button"
-              onClick={insertCaption}
-              className="self-end rounded-md border border-line bg-wash px-3 py-2 text-sm text-muted transition hover:border-accent/30 hover:text-ink lg:col-span-2"
+              onClick={() => {
+                setUrlMode(null);
+                editor.commands.focus();
+              }}
             >
-              {t.insertCaption}
+              {t.cancel}
             </button>
+            {invalidUrl && (
+              <p role="alert" className="w-full text-red-300">
+                {t.invalidUrl}
+              </p>
+            )}
           </div>
-        ) : (
-          <p className="text-sm text-muted">{t.mediaHint}</p>
+        )}
+        {uploading && (
+          <p role="status" className="p-2 text-sm text-muted">
+            {t.uploading}
+          </p>
+        )}
+        {uploadError && (
+          <p role="alert" className="p-2 text-sm text-red-300">
+            {uploadError}
+          </p>
+        )}
+
+        {selectedImage && !urlMode && (
+          <div className="writer-media">
+            <div className="mb-3 flex items-center gap-2 text-sm font-medium text-ink">
+              <SlidersHorizontal size={16} />
+              {t.mediaPanel}
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-12">
+              <label className="space-y-1 lg:col-span-3">
+                <span className="flex items-center gap-1 text-xs text-muted">
+                  <Maximize2 size={13} />
+                  {t.width} · {selectedImage.width}
+                </span>
+                <input
+                  type="range"
+                  min="20"
+                  max="100"
+                  step="5"
+                  value={Number.parseInt(selectedImage.width, 10) || 100}
+                  onChange={(event) =>
+                    updateImage({ width: `${event.target.value}%` })
+                  }
+                  className="h-10 w-full accent-current"
+                />
+              </label>
+              <label className="space-y-1 lg:col-span-2">
+                <span className="text-xs text-muted">{t.height}</span>
+                <input
+                  type="number"
+                  min="0"
+                  max="1400"
+                  value={
+                    selectedImage.height === "auto"
+                      ? ""
+                      : Number.parseInt(selectedImage.height, 10) || ""
+                  }
+                  onChange={(event) =>
+                    updateImage({
+                      height:
+                        Number(event.target.value) <= 0
+                          ? "auto"
+                          : `${Math.min(1400, Math.round(Number(event.target.value)))}px`,
+                    })
+                  }
+                  className="field py-2"
+                  placeholder={t.heightAuto}
+                />
+              </label>
+              <label className="space-y-1 lg:col-span-2">
+                <span className="flex items-center gap-1 text-xs text-muted">
+                  <Circle size={12} />
+                  {t.shape}
+                </span>
+                <select
+                  className="field py-2"
+                  value={selectedImage.radius || "8px"}
+                  onChange={(event) =>
+                    updateImage({ radius: event.target.value })
+                  }
+                >
+                  <option value="0px">{t.rectangle}</option>
+                  <option value="8px">{t.rounded}</option>
+                  <option value="999px">{t.circle}</option>
+                </select>
+              </label>
+              <label className="space-y-1 lg:col-span-2">
+                <span className="text-xs text-muted">{t.objectFit}</span>
+                <select
+                  className="field py-2"
+                  value={selectedImage.objectFit || "cover"}
+                  onChange={(event) =>
+                    updateImage({ objectFit: event.target.value })
+                  }
+                >
+                  <option value="cover">{t.cover}</option>
+                  <option value="contain">{t.contain}</option>
+                </select>
+              </label>
+              <div className="space-y-1 lg:col-span-3">
+                <span className="text-xs text-muted">{t.align}</span>
+                <div className="flex gap-2">
+                  {[
+                    { value: "left", icon: AlignLeft, label: t.alignLeft },
+                    {
+                      value: "center",
+                      icon: AlignCenter,
+                      label: t.alignCenter,
+                    },
+                    { value: "right", icon: AlignRight, label: t.alignRight },
+                  ].map((option) => {
+                    const Icon = option.icon;
+                    return (
+                      <button
+                        key={option.value}
+                        type="button"
+                        onClick={() => updateImage({ align: option.value })}
+                        className={`grid h-10 flex-1 place-items-center rounded-md border transition ${
+                          selectedImage.align === option.value
+                            ? "border-accent/30 bg-accent/10 text-accent"
+                            : "border-line bg-wash text-muted hover:border-accent/30"
+                        }`}
+                        aria-label={option.label}
+                        aria-pressed={selectedImage.align === option.value}
+                        title={option.label}
+                      >
+                        <Icon size={16} />
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+              <label className="space-y-1 lg:col-span-5">
+                <span className="flex items-center gap-1 text-xs text-muted">
+                  <Type size={12} />
+                  {t.alt}
+                </span>
+                <input
+                  className="field py-2"
+                  value={selectedImage.alt || ""}
+                  onChange={(event) => updateImage({ alt: event.target.value })}
+                />
+              </label>
+              <label className="space-y-1 lg:col-span-5">
+                <span className="text-xs text-muted">{t.caption}</span>
+                <input
+                  className="field py-2"
+                  value={selectedImage.title || ""}
+                  onChange={(event) =>
+                    updateImage({ title: event.target.value })
+                  }
+                />
+              </label>
+              <button
+                type="button"
+                onClick={insertCaption}
+                disabled={!selectedImage.title?.trim()}
+                className="self-end rounded-md border border-line bg-wash px-3 py-2 text-sm text-muted transition hover:border-accent/30 hover:text-ink lg:col-span-2"
+              >
+                {t.insertCaption}
+              </button>
+            </div>
+          </div>
         )}
       </div>
 
-      <EditorContent editor={editor} />
+      <EditorContent editor={editor} onFocus={() => setUrlMode(null)} />
     </div>
   );
 }
